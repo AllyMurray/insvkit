@@ -1,5 +1,11 @@
 # insvkit
 
+## 0.2.0
+
+### Minor Changes
+
+- 7270668: Trim supported X5 INSV and LRV clips again using their local keyframes. Preserve the original recording clock, camera metadata and audio packet boundaries across cuts.
+
 ## 0.1.1
 
 ### Patch Changes
