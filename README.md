@@ -6,6 +6,16 @@ The package is ESM for Bun and Node.js 22+. It has no runtime package dependenci
 
 **Experimental.** Work from local copies and keep the originals. The format is reverse engineered and only a limited X5 layout has been tested. Check your results in Studio before relying on them.
 
+## Install
+
+```sh
+bun add insvkit
+# or
+npm install insvkit
+```
+
+InsvKit is in initial development. While the version is `0.x`, minor releases may change the API. Use a lockfile and review the [changelog](https://github.com/AllyMurray/insvkit/blob/main/CHANGELOG.md) before upgrading.
+
 ## Build from source
 
 From a checkout with Bun installed, run
@@ -17,7 +27,7 @@ bun test
 bun run test:node
 ```
 
-Run `bun pm pack` to build a local tarball containing the compiled library, TypeScript declarations and README. Install that tarball in another project with `bun add /path/to/insvkit-0.4.0.tgz`. The examples use the package name and fictitious filenames.
+Run `bun run test:package` to build, install and test a local tarball. See [Releasing](https://github.com/AllyMurray/insvkit/blob/main/RELEASING.md) for the publication process. The examples use fictitious filenames.
 
 ## Trim a matched pair
 
@@ -93,3 +103,7 @@ The reader uses the embedded video clock for each segment and applies the mapped
 - One sample per chunk, no reordered frames and media offsets below 4 GiB.
 
 Use trusted local directories. Keep private recordings, camera dumps and logs outside the checkout. The test suite builds small synthetic containers in temporary directories and needs no camera files. The synthetic packets test container handling. Real camera decoding and Studio import need separate checks.
+
+## License
+
+[MIT](https://github.com/AllyMurray/insvkit/blob/main/LICENSE)

@@ -1,8 +1,16 @@
 {
   "name": "insvkit",
-  "version": "0.4.0",
-  "private": true,
+  "version": "0.1.0",
   "description": "Inspect, trim and verify Insta360 X5 recording pairs without re-encoding.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/AllyMurray/insvkit.git"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
   "type": "module",
   "sideEffects": false,
   "engines": {
@@ -19,6 +27,7 @@
   "files": [
     "dist/*.js",
     "dist/*.d.ts",
+    "LICENSE",
     "README.md"
   ],
   "scripts": {
@@ -26,9 +35,13 @@
     "check": "tsc -p tsconfig.json --noEmit",
     "test": "bun test ./test",
     "test:node": "bun run build && node --test test/*.test.mjs",
-    "prepack": "bun run build"
+    "prepack": "node scripts/release.mjs check && bun run build",
+    "changeset": "changeset",
+    "test:package": "node scripts/package.mjs",
+    "prepublishOnly": "node scripts/release.mjs check"
   },
   "devDependencies": {
+    "@changesets/cli": "3.2.0",
     "@types/node": "^22.0.0",
     "typescript": "^6.0.2"
   }

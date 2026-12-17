@@ -28,3 +28,15 @@ node_modules/
 dist/
 coverage/
 .writing-*/
+
+# Release automation
+!/.changeset/
+!/.changeset/config.json
+!/.changeset/*.md
+!/.github/
+!/.github/workflows/
+!/.github/workflows/release.yml
+!/scripts/
+!/scripts/package.mjs
+!/scripts/release.mjs
+!/RELEASING.md
