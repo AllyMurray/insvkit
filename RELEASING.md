@@ -1,31 +1,33 @@
 # Releasing InsvKit
 
-The library is in initial development. Use a patch for compatible fixes and a minor for new features or changes to the API. Explain any breaking changes in the release notes. Moving to 1.0 requires a deliberate change to the policy in `scripts/release.mjs` and its tests.
+Use a patch for compatible fixes and a minor for features or API changes. Explain breaking changes in the changelog. The release and packaging checks allow only plain `0.x.y` versions. Moving to 1.0 requires a deliberate change to the policy and tests.
 
-## Normal releases
+## Prepare a version
 
-1. Run `bun run changeset` alongside a change. Select patch or minor for `insvkit`. Commit the generated Markdown file with the code. Keep personal paths, media and private metadata out of the description.
-2. On main, the [Release workflow](https://github.com/AllyMurray/insvkit/actions/workflows/release.yml) tests the proposed version and pushes a release branch. Open the pull request using the link in the run summary. Check the version, changelog and CI before merging.
-3. Merging the version bump with all changesets consumed triggers publishing. The workflow tests the source, compiled library and packed archive, then uses npm trusted publishing to publish the same archive as `latest` with provenance. It waits for the public tag and download, then checks the registry and downloaded archive against the original SHA-512 before creating the GitHub release and tag.
+1. Run `bun run changeset` with your change. Select patch or minor for `insvkit`. Commit the Markdown file with the code. Keep personal paths, media and private metadata out of the description.
+2. On main, the [Release workflow](https://github.com/AllyMurray/insvkit/actions/workflows/release.yml) tests the proposed version and pushes a release branch. Open the pull request from the link in the run summary. Review the version, changelog and CI before merging.
+3. Merging the version bump with all changesets consumed triggers staging. The workflow tests the source, compiled library and installed tarball, saves the tested archive and submits that archive using `npm stage publish` with provenance. The staging job cannot create GitHub releases.
 
-An ordinary push with no changeset and no version bump only runs checks. To retry a failed publish, re-run failed jobs in the original run so they use the saved archive. The manual workflow input must match the exact current version on main. Existing npm versions are accepted only when their integrity matches the tested archive. Never reuse a published version for different bytes.
+## Approve on npm
 
-## First publication and npm trust
-
-The first build on main produces the `insvkit-candidate` artifact without publishing. Download the artifact from the checked commit. Verify the contents of `package.tgz`, then use an authenticated npm CLI for the initial release.
+Open **Staged Packages** on [npm](https://www.npmjs.com/). Check the package name, version, source and files. The staging job summary includes the SHA-512 integrity of the tested archive. To check a downloaded archive, compare the value after `sha512-` with the output of this command.
 
 ```sh
-npm publish ./package.tgz --dry-run --access public --tag latest
-npm publish ./package.tgz --access public --tag latest
-npm view insvkit@latest version dist.integrity
+openssl dgst -sha512 -binary package.tgz | openssl base64 -A
 ```
 
-Compare the integrity with `sha512-` followed by the output of `openssl dgst -sha512 -binary package.tgz | openssl base64 -A`. Tag the checked commit as `insvkit@0.1.0` and create the corresponding GitHub release after verifying the registry.
+Approve the intended release with two-factor authentication. Reject the upload if it differs from the tested package. Approval makes the package public. The workflow cannot approve it.
 
-Once the package exists, configure [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/) when the next release is ready. The first successful trusted publish must occur within two days of setup. Use the package settings or an authenticated recent npm CLI.
+The separate `finalize` job polls npm for about ten minutes. It checks the public version, the `latest` tag and the downloaded tarball against the tested digest. Only then does it create the GitHub tag and release for the original commit.
 
-```sh
-npm trust github insvkit --repo AllyMurray/insvkit --file release.yml --allow-publish
-```
+## Recovery
 
-This workflow uses GitHub Actions OIDC on a GitHub-hosted runner. It needs no stored npm token or GitHub environment.
+- If approval or npm processing takes longer, open the original run and rerun **only the failed finalize job** after the package is public. This repeats the checks without another upload.
+- If staging itself failed, check Staged Packages before retrying. If the upload is already pending, avoid staging it twice. Never reuse a published version for different bytes.
+- An ordinary push with no changeset and no version bump only runs checks. A manual workflow run verifies the current version on main against npm without uploading anything or creating tags.
+
+## Trusted publisher settings
+
+Use the GitHub Actions connection for `AllyMurray/insvkit` and workflow filename `release.yml`. Leave the environment empty and both **Allow npm publish** and **Allow npm dist-tag** unchecked. Only the staging job requests an OIDC token. No npm secret is needed.
+
+Complete the first trusted release within two days of setting up a new connection. See [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/) and [staged publishing](https://docs.npmjs.com/staged-publishing/).

@@ -27,7 +27,7 @@ export function releaseMode({ version, previous, pending, requested }) {
     assert.ok(nextMinor > minor || (nextMinor === minor && nextPatch > patch), 'Version must increase')
   }
   assert.ok(!pending, 'A release must consume all pending changesets')
-  return 'publish'
+  return requested === undefined ? 'stage' : 'verify'
 }
 
 function plan(version) {
@@ -38,7 +38,7 @@ function plan(version) {
   const pending = readdirSync('.changeset').some(file => file.endsWith('.md') && file !== 'README.md')
   const requested = GITHUB_EVENT_NAME === 'workflow_dispatch' ? REQUESTED_VERSION : undefined
   const mode = releaseMode({ version, previous, pending, requested })
-  if (mode === 'publish') {
+  if (mode === 'stage' || mode === 'verify') {
     assert.ok(readFileSync('CHANGELOG.md', 'utf8').split('\n').includes('## ' + version), 'Missing changelog entry')
   }
   console.log('Release mode:', mode, version)
@@ -72,23 +72,55 @@ export async function verifyPublication(version, digest, get = registryGet, slee
     assert.equal(sha512(Buffer.from(await file.arrayBuffer())), digest, 'Public archive mismatch')
     return
   }
-  throw new Error('insvkit@' + version + ' is not yet available as latest. Check npm before retrying.')
+  throw new Error('insvkit@' + version + ' is not yet available as latest. After npm approval, rerun only the verification job.')
 }
 
-async function publish(version, archive) {
-  assert.equal(process.env.GITHUB_REF, 'refs/heads/main')
-  assert.equal(process.env.GITHUB_REPOSITORY, 'AllyMurray/insvkit')
-  assert.equal(process.env.RELEASE_VERSION, version)
+export async function stageArchive(version, archive, digest, get = registryGet, execute = run) {
+  checkVersion(version)
+  assert.equal(sha512(readFileSync(archive)), digest, 'Downloaded tarball differs from the tested artifact')
   const packed = JSON.parse(run('tar', ['-xOzf', archive, 'package/package.json']))
   assert.equal(packed.name, 'insvkit')
   assert.equal(packed.version, version)
-  const digest = sha512(readFileSync(archive))
-  assert.equal(digest, process.env.EXPECTED_SHA512, 'Downloaded tarball differs from the tested artifact')
-  if (await registryGet(version) === null) {
-    execFileSync('npm', ['publish', archive, '--access=public', '--provenance', '--tag=latest', '--registry=' + registry], { stdio: 'inherit' })
+
+  const published = await get(version)
+  if (published) {
+    const { dist } = await published.json()
+    assert.equal(dist.integrity, 'sha512-' + digest, 'npm has different bytes for this version')
+    return false
   }
-  await verifyPublication(version, digest)
-  console.log('Verified npm package integrity for insvkit@' + version)
+  execute('npm', [
+    'stage', 'publish', archive, '--access=public', '--provenance', '--tag=latest', '--registry=' + registry,
+  ])
+  return true
+}
+
+function releaseDigest(version) {
+  assert.equal(process.env.GITHUB_REF, 'refs/heads/main')
+  assert.equal(process.env.GITHUB_REPOSITORY, 'AllyMurray/insvkit')
+  assert.equal(process.env.RELEASE_VERSION, version)
+  const digest = process.env.EXPECTED_SHA512
+  assert.match(digest, /^[A-Za-z0-9+/]{86}==$/, 'Missing or invalid archive digest')
+  return digest
+}
+
+async function stage(version, archive) {
+  assert.equal(process.env.GITHUB_EVENT_NAME, 'push')
+  const digest = releaseDigest(version)
+  if (!await stageArchive(version, archive, digest)) {
+    console.log('This archive is already public. Skipping staging.')
+    return
+  }
+  const message = [
+    '## Awaiting npm approval for insvkit@' + version,
+    '',
+    'Review the archive in the Staged Packages tab on npm and approve it with 2FA.',
+    'If verification times out, rerun only the finalize job after approval.',
+    '',
+    'Integrity `sha512-' + digest + '`',
+    '',
+  ].join('\n')
+  console.log(message)
+  appendFileSync(process.env.GITHUB_STEP_SUMMARY, message)
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -98,7 +130,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   switch (process.argv[2]) {
     case 'check': break
     case 'plan': plan(version); break
-    case 'publish': await publish(version, process.argv[3]); break
-    default: throw new Error('Expected check, plan or publish')
+    case 'stage': await stage(version, process.argv[3]); break
+    case 'verify':
+      await verifyPublication(version, releaseDigest(version))
+      console.log('Verified public npm package insvkit@' + version)
+      break
+    default: throw new Error('Expected check, plan, stage or verify')
   }
 }
