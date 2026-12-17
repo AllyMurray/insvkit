@@ -1,0 +1,95 @@
+# InsvKit
+
+InsvKit is a TypeScript library for inspecting and trimming Insta360 X5 recordings. It copies the compressed video and audio packets into a new INSV and matching LRV preview. Both lens tracks stay editable in Insta360 Studio.
+
+The package is ESM for Bun and Node.js 22+. It has no runtime package dependencies. Only full verification requires an FFmpeg executable.
+
+**Experimental.** Work from local copies and keep the originals. The format is reverse engineered and only a limited X5 layout has been tested. Check your results in Studio before relying on them.
+
+## Build from source
+
+From a checkout with Bun installed, run
+
+```sh
+bun install --frozen-lockfile
+bun run build
+bun test
+bun run test:node
+```
+
+Run `bun pm pack` to build a local tarball containing the compiled library, TypeScript declarations and README. Install that tarball in another project with `bun add /path/to/insvkit-0.4.0.tgz`. The examples use the package name and fictitious filenames.
+
+## Trim a matched pair
+
+Use a camera original and preview from the same directory. Create a separate output directory first. This example keeps the interval between the first two common keyframes.
+
+```ts
+import { inspectPair, trimPair } from 'insvkit'
+
+const source = {
+  original: './input/VID_20000101_000000_00_001.insv',
+  preview: './input/LRV_20000101_000000_01_001.lrv',
+}
+
+const pair = await inspectPair(source.original, source.preview)
+const [firstKeyframeMs, lastKeyframeMs] = pair.sharedKeysMs
+if (lastKeyframeMs === undefined) throw new Error('Need two shared keyframes')
+
+const clip = await trimPair({
+  ...source,
+  outputParent: './output',
+  firstKeyframeMs,
+  lastKeyframeMs,
+  verification: 'standard',
+})
+
+console.log(clip.original, clip.preview, clip.verification)
+```
+
+**Both endpoints are inclusive** and measured in milliseconds from the beginning of this segment. Choose two distinct, increasing values from `sharedKeysMs`. Adjacent intervals sharing an endpoint copy that frame twice. Frames after the last common keyframe cannot be selected as the end of a trim. AAC packets that overlap the interval are copied whole. Audio and video start at zero in the new container and their durations can differ slightly.
+
+Each call creates new files under a unique `x5-*/clip` folder. The writer opens inputs read-only, checks free space, flushes the outputs and runs the selected checks before publishing the directory. Pass `signal` to cancel. A rejected or interrupted job can leave a hidden `.writing-*` folder. Only use output paths returned by a successful call.
+
+**Privacy:** the output keeps camera metadata from the entire source segment. This can include telemetry, locations, thumbnails and device information from outside the selected interval. A trim does not anonymise a recording.
+
+## Verification
+
+| Level | Checks |
+| --- | --- |
+| `none` | Skip readback. The report has status `unverified`. |
+| `quick` | Check the pair, timestamps, dimensions, frame counts, sample tables, copied camera metadata and edit records. |
+| `standard` (default) | Add SHA-256 comparisons with each retained source packet on every track. |
+| `full` | Also decode both files, check audio and video continuity and compare every keyframe seek with sequential decoding. |
+
+Use `ffmpegPath` to supply a trusted executable for `full`, or make `ffmpeg` available on PATH. If the decoder is unavailable or a check fails, the operation rejects. Verification can be repeated after a copy.
+
+```ts
+import { verifyTrim } from 'insvkit'
+
+const report = await verifyTrim({ source, output: clip, mode: 'full' })
+console.log(report.status, report.packetsVerified, report.seeksVerified)
+```
+
+For a relocated pair, use `output: { ...clip, original: newInsv, preview: newLrv }`. Keeping the expected endpoints checks that you have the intended interval. If you only provide paths, the verifier uses the range stored in the clip. The verifier expects this writer's layout. Other tools and earlier prototypes can encode equivalent footage differently.
+
+## API
+
+| Function | Returns |
+| --- | --- |
+| `parseName(path)` | Recording and segment identifiers, suffix and preview role. |
+| `inspect(path)` | Track details, clocks, keyframes, mapped range and indexed metadata. |
+| `inspectPair(original, preview)` | Timing and naming checks, both inspections, shared keyframes and segment-local video duration. |
+| `readRecord(path, id)` | Raw metadata bytes or `null` if absent. The metadata read budget is 16 MiB per call. |
+| `planTrim(pair, startMs, endMs)` | A video-only proposal rounded out to shared boundaries. The end is **exclusive** and can equal the video duration. Choose an inclusive keyframe explicitly before writing. |
+| `trimPair(request)` | New paths, selected range, UTC start, byte and sample counts, and verification report. |
+| `verifyTrim(request)` | A read-only check against the original pair. Returns a verification report. |
+
+The reader uses the embedded video clock for each segment and applies the mapped source offset when available. If an edit is detected and its offset is unknown, `startUtcMs` is `null`. Matching clocks and filenames cannot prove that two files show the same scene.
+
+## Supported writer layout
+
+- One unedited segment with indexed v3 metadata and matching camera filenames.
+- Two constant-rate 59.94 fps HEVC lens tracks, one 29.97 fps AVC preview and 48 kHz AAC audio.
+- One sample per chunk, no reordered frames and media offsets below 4 GiB.
+
+Use trusted local directories. Keep private recordings, camera dumps and logs outside the checkout. The test suite builds small synthetic containers in temporary directories and needs no camera files. The synthetic packets test container handling. Real camera decoding and Studio import need separate checks.

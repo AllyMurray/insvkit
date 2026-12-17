@@ -1,0 +1,18 @@
+export {
+  inspect,
+  inspectPair,
+  parseName,
+  planTrim,
+  readRecord,
+  type Inspection,
+  type Pair,
+  type RecordInfo,
+} from './inspect.js'
+export { trimPair, type TrimRequest } from './writer.js'
+export {
+  verifyTrim,
+  type VerificationLevel,
+  type VerificationReport,
+  type VerifyRequest,
+} from './verify.js'
+export type TrimResult = Awaited<ReturnType<typeof import('./writer.js').trimPair>>

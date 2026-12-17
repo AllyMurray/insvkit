@@ -1,0 +1,30 @@
+# Only package sources, test programs and project configuration belong in Git.
+*
+!/.gitignore
+!/README.md
+!/LICENSE
+!/CHANGELOG.md
+!/package.json
+!/bun.lock
+!/tsconfig.json
+!/src/
+!/src/*.ts
+!/test/
+!/test/*.mjs
+
+# Keep local credentials, captures and generated outputs private.
+.env*
+*.pem
+*.key
+*.insv
+*.lrv
+*.insp
+*.mp4
+*.mov
+*.gpx
+*.vbo
+*.log
+node_modules/
+dist/
+coverage/
+.writing-*/

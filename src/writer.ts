@@ -1,0 +1,120 @@
+import { constants } from 'node:fs'
+import { mkdtemp, open, realpath, rename, statfs, type FileHandle } from 'node:fs/promises'
+import { dirname, join, resolve } from 'node:path'
+import { check } from './reader.js'
+import { planPair, stamps, type FilePlan } from './plan.js'
+import { verifyTrim, verificationLevel, type VerificationLevel } from './verify.js'
+
+export interface TrimRequest {
+  original: string
+  preview: string
+  outputParent: string
+  /** Segment-local time of the first included sync frame in milliseconds. */
+  firstKeyframeMs: number
+  /** Segment-local time of the last included sync frame in milliseconds. */
+  lastKeyframeMs: number
+  /** Defaults to standard. The full check also needs FFmpeg. */
+  verification?: VerificationLevel
+  ffmpegPath?: string
+  signal?: AbortSignal
+}
+
+async function writeAll(out: FileHandle, data: Buffer) {
+  let p = 0
+  while (p < data.length) {
+    const { bytesWritten } = await out.write(data, p, data.length - p)
+    check(bytesWritten, 'Short write')
+    p += bytesWritten
+  }
+}
+
+async function emitFile(plan: FilePlan, dir: string, signal?: AbortSignal) {
+  signal?.throwIfAborted()
+  const path = join(dir, plan.name)
+  const source = await open(plan.source, constants.O_RDONLY | constants.O_NOFOLLOW)
+  try {
+    const out = await open(path, 'wx', 0o600)
+    try {
+      const buf = Buffer.allocUnsafe(2 * 1024 * 1024)
+      async function copy(offset: number, length: number) {
+        while (length > 0) {
+          signal?.throwIfAborted()
+          const { bytesRead } = await source.read(buf, 0, Math.min(length, buf.length), offset)
+          check(bytesRead, 'Unexpected end of input')
+          await writeAll(out, buf.subarray(0, bytesRead))
+          length -= bytesRead
+          offset += bytesRead
+        }
+      }
+      await writeAll(out, plan.prefix)
+      for (const run of plan.runs) await copy(run.offset, run.length)
+      await writeAll(out, plan.moov)
+      await copy(plan.base, plan.copied)
+      await writeAll(out, plan.suffix)
+      await out.sync()
+      check((await out.stat()).size === plan.size, 'Output byte count mismatch')
+    } finally {
+      await out.close()
+    }
+  } finally {
+    await source.close()
+  }
+  return path
+}
+
+/** Create a new local pair in a new private directory. Never replaces or removes inputs. */
+export async function trimPair(request: TrimRequest) {
+  const { firstKeyframeMs: from, lastKeyframeMs: to, signal } = request
+  const src = resolve(request.original),
+    lrv = resolve(request.preview)
+  const mode = verificationLevel(request.verification)
+  signal?.throwIfAborted()
+  const [parent, sourcePath, previewPath] = await Promise.all(
+    [request.outputParent, src, lrv].map((p) => realpath(p))
+  )
+  check(
+    parent !== dirname(sourcePath) && parent !== dirname(previewPath),
+    'Use a separate local output folder'
+  )
+  const before = await stamps(src, lrv)
+  const { main, proxy, startUtcMs } = await planPair(src, lrv, from, to)
+  const space = await statfs(parent)
+  check(
+    space.bavail * space.bsize >= main.size + proxy.size + 8 * 1024 * 1024,
+    'Insufficient free space'
+  )
+  check((await stamps(src, lrv)) === before, 'Changed input')
+  signal?.throwIfAborted()
+  // Retain incomplete jobs under a hidden prefix, never publish a partial pair.
+  const dir = await mkdtemp(join(parent, '.writing-'))
+  const original = await emitFile(main, dir, signal)
+  const preview = await emitFile(proxy, dir, signal)
+  const staged = await stamps(original, preview)
+  const verification = await verifyTrim({
+    source: { original: src, preview: lrv },
+    output: { original, preview, firstKeyframeMs: from, lastKeyframeMs: to },
+    mode,
+    signal,
+    ffmpegPath: request.ffmpegPath,
+  })
+  check((await stamps(src, lrv)) === before, 'Source changed during export')
+  signal?.throwIfAborted()
+  const result = await mkdtemp(join(parent, 'x5-'))
+  const published = join(result, 'clip')
+  check((await stamps(original, preview)) === staged, 'Staged files changed before publication')
+  signal?.throwIfAborted()
+  await rename(dir, published)
+  return {
+    directory: published,
+    original: join(published, main.name),
+    preview: join(published, proxy.name),
+    firstKeyframeMs: from,
+    lastKeyframeMs: to,
+    startUtcMs,
+    verification,
+    lensFrames: main.frames,
+    previewFrames: proxy.frames,
+    audioPackets: main.audioPackets,
+    totalBytes: main.size + proxy.size,
+  }
+}
