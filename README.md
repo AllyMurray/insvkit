@@ -60,7 +60,7 @@ console.log(clip.original, clip.preview, clip.verification)
 
 Each call creates new files under a unique `x5-*/clip` folder. The writer opens inputs read-only, checks free space, flushes the outputs and runs the selected checks before publishing the directory. Pass `signal` to cancel. A rejected or interrupted job can leave a hidden `.writing-*` folder. Only use output paths returned by a successful call.
 
-**Privacy:** the output keeps camera metadata from the entire source segment. This can include telemetry, locations, thumbnails and device information from outside the selected interval. A trim does not anonymise a recording.
+**Privacy warning.** A trim can retain location data and thumbnails from outside the cut. [Review the pair before sharing it](#before-sharing-a-trim).
 
 ## Verification
 
@@ -81,6 +81,12 @@ console.log(report.status, report.packetsVerified, report.seeksVerified)
 ```
 
 For a relocated pair, use `output: { ...clip, original: newInsv, preview: newLrv }`. Keeping the expected endpoints checks that you have the intended interval. If you only provide paths, the verifier uses the range stored in the clip. The verifier expects this writer's layout. Other tools and earlier prototypes can encode equivalent footage differently.
+
+## Before sharing a trim
+
+1. **Verify the files you plan to send.** Keep both source files. Run `verifyTrim` on the final copy with `standard` or `full` and the expected endpoints. Check that `report.status` is `'passed'` and `report.level` matches your choice.
+2. **Review the cut in Insta360 Studio.** Open the trimmed INSV with its matching LRV in the same directory. Check the first and last frames, seek through the clip and listen for audio sync. Both endpoint frames are included.
+3. **Check what you are sharing.** The trimmed pair retains camera metadata from the entire source segment. Locations, telemetry, thumbnails and device information can reveal details outside the cut. If those details are private, keep the pair local and inspect a separate export before sharing it.
 
 ## API
 
