@@ -1,83 +1,9 @@
-import { tmpdir } from 'node:os'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, open, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { open, readFile, readdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { inspect, inspectPair, trimPair, verifyTrim } from './subject.mjs'
-
-// Small, deterministic sample tables and opaque four-byte packets.
-function camera(preview, periods) {
-  function words(...nums) {
-    const bytes = Buffer.alloc(4 * nums.length)
-    nums.forEach((n, i) => bytes.writeUInt32BE(n, i * 4))
-    return bytes
-  }
-  const ascii = (s) => Buffer.from(s, 'ascii')
-  const box = (name, ...data) =>
-    Buffer.concat([words(8 + data.reduce((n, b) => n + b.length, 0)), ascii(name), ...data])
-  const clock = (scale, ticks) => words(0, 3029529600, 3029529600, scale, ticks)
-  const ftyp = box('ftyp', ascii('isom'), words(0))
-  let pos = ftyp.length + 8
-  const packets = []
-  function track(codec) {
-    const video = codec !== 'mp4a'
-    const count = video ? (preview ? 30 : 60) * periods : Math.ceil((1001 * periods * 48) / 1024)
-    const keys = Array.from({ length: periods }, (_, i) => 1 + (preview ? 30 : 60) * i)
-    const scale = video ? (preview ? 30000 : 60000) : 48000
-    const delta = video ? 1001 : 1024
-    const offsets = []
-    for (let i = 0; i < count; i++) {
-      offsets.push(pos)
-      packets.push(words(pos))
-      pos += 4
-    }
-    const stbl = box(
-      'stbl',
-      box('stsd', words(0, 1, 36), ascii(codec), Buffer.alloc(24), words(0x00400040)),
-      box('stts', words(0, 1, count, delta)),
-      box('stsc', words(0, 1, 1, 1, 1)),
-      box('stsz', words(0, 0, count, ...Array(count).fill(4))),
-      box('stco', words(0, count, ...offsets)),
-      ...(video ? [box('stss', words(0, keys.length, ...keys))] : [])
-    )
-    const minf = box('minf', box(video ? 'vmhd' : 'smhd'), box('dinf'), stbl)
-    return box(
-      'trak',
-      box('tkhd', Buffer.alloc(24)),
-      box(
-        'mdia',
-        box('mdhd', clock(scale, count * delta)),
-        box('hdlr', words(0, 0), ascii(video ? 'vide' : 'soun')),
-        minf
-      )
-    )
-  }
-  const tracks = (preview ? ['avc1', 'mp4a'] : ['hvc1', 'hvc1', 'mp4a']).map(track)
-  const record = Buffer.from([42, 17, 0, 1, 2, 0, 0, 0])
-  const index = Buffer.from([1, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 10, 0, 0, 0])
-  const footer = Buffer.alloc(72)
-  footer.writeUInt32LE(72 + record.length + index.length, 32)
-  footer.writeUInt32LE(3, 36)
-  footer.write('8db42d694ccc418790edff439fe026bf', 40)
-  return Buffer.concat([
-    ftyp,
-    box('mdat', ...packets),
-    box('moov', box('mvhd', clock(1000, periods * 1001)), ...tracks),
-    box('inst', record, index, footer),
-  ])
-}
-
-async function fixture(t, periods = 2) {
-  const root = await mkdtemp(join(tmpdir(), 'verify-'))
-  t.after(() => rm(root, { recursive: true, force: true }))
-  const outputParent = join(root, 'outputs')
-  await mkdir(outputParent)
-  const original = join(root, 'VID_20000101_000000_00_002.insv')
-  const preview = join(root, 'LRV_20000101_000000_01_002.lrv')
-  await writeFile(original, camera(false, periods), { mode: 0o400 })
-  await writeFile(preview, camera(true, periods), { mode: 0o400 })
-  return { original, preview, outputParent, firstKeyframeMs: 0, lastKeyframeMs: 1001 }
-}
+import { fixture } from './fixture.mjs'
 
 async function flip(path, position) {
   const handle = await open(path, 'r+')
@@ -235,7 +161,8 @@ test('repeat trims retain segment UTC and never overwrite a prior pair', async (
   const pair = await inspectPair(a.original, a.preview)
   assert.equal(pair.startUtcMs, a.startUtcMs)
   assert.deepEqual(pair.original.range, { startMs: 1001, endMs: 3003 })
-  await assert.rejects(trimPair({ ...source, original: a.original, preview: a.preview }), /unedited/)
+  const nested = await trimPair({ ...source, original: a.original, preview: a.preview })
+  await identical(nested, await trimPair({ ...request, lastKeyframeMs: 2002 }))
 })
 
 test('invalid endpoints reject even when readback is disabled', async (t) => {
@@ -247,4 +174,198 @@ test('invalid endpoints reject even when readback is disabled', async (t) => {
     )
   }
   assert.deepEqual(await readdir(source.outputParent), [])
+})
+
+function cut(parent, outputParent, first, last, verification = 'standard') {
+  return trimPair({
+    original: parent.original,
+    preview: parent.preview,
+    outputParent,
+    firstKeyframeMs: first * 1001,
+    lastKeyframeMs: last * 1001,
+    verification,
+  })
+}
+
+async function identical(a, b) {
+  assert.equal(a.startUtcMs, b.startUtcMs)
+  for (const key of ['original', 'preview']) {
+    assert.notEqual(a[key], b[key])
+    assert.ok((await readFile(a[key])).equals(await readFile(b[key])), key + ' bytes differ')
+    assert.doesNotMatch(a[key], /-trim-trim/)
+  }
+}
+
+test('nested cuts equal direct cuts even across fractional AAC boundaries', async (t) => {
+  const src = await fixture(t, 14)
+  const { outputParent } = src
+  const parent = await cut(src, outputParent, 1, 12)
+  const snapshots = await Promise.all([readFile(parent.original), readFile(parent.preview)])
+  // The second interval starts 47 AAC packets into the parent, not 46.
+  const child = await cut(parent, outputParent, 1, 9)
+  const direct = await cut(src, outputParent, 2, 10)
+  await identical(child, direct)
+  assert.equal(child.audioPackets, 377)
+  assert.equal(child.firstKeyframeMs, 1001)
+  assert.equal(child.lastKeyframeMs, 9009)
+  assert.equal(child.startUtcMs, Date.UTC(2000, 0, 1) + 2002)
+  const pair = await inspectPair(child.original, child.preview)
+  for (const file of [pair.original, pair.preview]) {
+    assert.deepEqual(file.range, { startMs: 2002, endMs: 10010 })
+    assert.deepEqual(
+      file.records.map((r) => r.id),
+      [1, 128, 61]
+    )
+  }
+  assert.equal((await verifyTrim({ source: parent, output: child })).status, 'passed')
+  assert.equal(
+    (
+      await verifyTrim({
+        source: src,
+        output: {
+          original: child.original,
+          preview: child.preview,
+        },
+      })
+    ).status,
+    'passed'
+  )
+  await assert.rejects(
+    verifyTrim({ source: parent, output: { ...child, firstKeyframeMs: 2002 } }),
+    /trim range/
+  )
+  const third = await cut(child, outputParent, 2, 8, 'quick')
+  await identical(third, await cut(src, outputParent, 4, 10))
+  await identical(await cut(third, outputParent, 0, 6), third)
+  await identical(await cut(await cut(src, outputParent, 0, 12), outputParent, 2, 10), direct)
+  assert.deepEqual([await readFile(parent.original), await readFile(parent.preview)], snapshots)
+})
+
+test('re-trims validate the complete parent edit before creating files even with verification off', async (t) => {
+  const src = await fixture(t, 9)
+  const parent = await cut(src, src.outputParent, 1, 7)
+  const path = parent.preview
+  const { records } = await inspect(path)
+  const map = records.find((r) => r.id === 128)
+  const edit = records.find((r) => r.id === 61)
+  const data = await readFile(path)
+  const audioEdit = data.lastIndexOf('elst')
+  assert.ok(audioEdit > 0)
+  const before = await readdir(src.outputParent)
+  for (const position of [
+    data.indexOf('mvhd') + 23, // inconsistent movie duration
+    map.offset - 6, // camera index terminator
+    map.offset + 16, // unknown fields must be zero in InsvKit files
+    map.offset + 64, // a single bit below the reader's tolerance
+    edit.offset - 6, // obsolete intermediate index
+    edit.offset + 8, // inconsistent original frame
+    audioEdit + 19, // the AAC edit cannot introduce a delay
+  ]) {
+    await flip(path, position)
+    await assert.rejects(
+      cut(parent, src.outputParent, 1, 4, 'none'),
+      /metadata|directory|edit list|trim duration/
+    )
+    await flip(path, position)
+  }
+  assert.deepEqual(await readdir(src.outputParent), before)
+  await assert.rejects(cut(parent, src.outputParent, 1, 7), /shared keyframes/)
+  await cut(parent, src.outputParent, 1, 4)
+})
+
+// Repack only our synthetic fixture's tables. The first four AAC packets
+// share a chunk. One roll group covers all the audio, as in the X5 export.
+async function groupStudioAudio(path) {
+  const input = await readFile(path)
+  const { records } = await inspect(path)
+  input[records.find((r) => r.id === 128).offset + 16] = 1
+  const word = (n) => {
+    const b = Buffer.alloc(4)
+    b.writeUInt32BE(n)
+    return b
+  }
+  const moov = input.indexOf('moov')
+  const sc = input.lastIndexOf('stsc')
+  const co = input.lastIndexOf('stco')
+  const n = input.readUInt32BE(co + 8)
+  const groups = Buffer.concat([
+    word(26),
+    Buffer.from('sgpd'),
+    word(1 << 24),
+    Buffer.from('roll'),
+    word(2),
+    word(1),
+    Buffer.from([255, 255]),
+    word(28),
+    Buffer.from('sbgp'),
+    word(0),
+    Buffer.from('roll'),
+    word(1),
+    word(n),
+    word(1),
+  ])
+  for (const type of ['moov', 'trak', 'mdia', 'minf', 'stbl']) {
+    const pos = input.lastIndexOf(type) - 4
+    input.writeUInt32BE(input.readUInt32BE(pos) + groups.length, pos)
+  }
+  // Insert a free box before the media and adjust all absolute offsets.
+  for (let pos = input.indexOf('stco'); pos !== -1; pos = input.indexOf('stco', pos + 4)) {
+    for (let j = 0; j < input.readUInt32BE(pos + 8); j++) {
+      const p = pos + 12 + 4 * j
+      input.writeUInt32BE(input.readUInt32BE(p) + 8, p)
+    }
+  }
+  const audioEnd = co + 12 + n * 4
+  assert.equal(audioEnd, moov - 4 + input.readUInt32BE(moov - 4) - groups.length)
+  await writeFile(
+    path,
+    Buffer.concat([
+      input.subarray(0, 16),
+      word(8),
+      Buffer.from('free'),
+      input.subarray(16, sc - 4),
+      word(40),
+      Buffer.from('stsc'),
+      word(0),
+      word(2),
+      word(1),
+      word(4),
+      word(1),
+      word(2),
+      word(1),
+      word(1),
+      input.subarray(sc + 24, co - 4),
+      word(16 + 4 * (n - 3)),
+      Buffer.from('stco'),
+      word(0),
+      word(n - 3),
+      input.subarray(co + 12, co + 16),
+      input.subarray(co + 28, audioEnd),
+      groups,
+      input.subarray(audioEnd),
+    ])
+  )
+}
+
+test('Studio-style AAC chunks can be cut repeatedly and invalid groups are rejected', async (t) => {
+  const src = await fixture(t, 10)
+  const parent = await cut(src, src.outputParent, 1, 8)
+  for (const path of [parent.original, parent.preview]) await groupStudioAudio(path)
+  const child = await cut(parent, src.outputParent, 1, 6)
+  const grandchild = await cut(child, src.outputParent, 1, 4)
+  await identical(grandchild, await cut(parent, src.outputParent, 2, 5))
+  const camera = await cut(src, src.outputParent, 3, 6)
+  for (const key of ['original', 'preview']) {
+    const packets = async (path) => {
+      const b = await readFile(path)
+      return b.subarray(b.indexOf('mdat') + 4, b.indexOf('moov') - 4)
+    }
+    assert.deepEqual(await packets(grandchild[key]), await packets(camera[key]))
+  }
+  const b = await readFile(parent.preview)
+  for (const position of [b.lastIndexOf('sbgp') + 15, b.lastIndexOf('stsc') + 19]) {
+    await flip(parent.preview, position)
+    await assert.rejects(cut(parent, src.outputParent, 1, 6), /roll group|sample-to-chunk/)
+    await flip(parent.preview, position)
+  }
 })

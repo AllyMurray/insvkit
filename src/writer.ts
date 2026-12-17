@@ -1,6 +1,7 @@
 import { constants } from 'node:fs'
 import { mkdtemp, open, realpath, rename, statfs, type FileHandle } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
+import { inspectPair } from './inspect.js'
 import { check } from './reader.js'
 import { planPair, stamps, type FilePlan } from './plan.js'
 import { verifyTrim, verificationLevel, type VerificationLevel } from './verify.js'
@@ -9,9 +10,9 @@ export interface TrimRequest {
   original: string
   preview: string
   outputParent: string
-  /** Segment-local time of the first included sync frame in milliseconds. */
+  /** Input-local time of the first included sync frame in milliseconds. */
   firstKeyframeMs: number
-  /** Segment-local time of the last included sync frame in milliseconds. */
+  /** Input-local time of the last included sync frame in milliseconds. */
   lastKeyframeMs: number
   /** Defaults to standard. The full check also needs FFmpeg. */
   verification?: VerificationLevel
@@ -77,7 +78,7 @@ export async function trimPair(request: TrimRequest) {
     'Use a separate local output folder'
   )
   const before = await stamps(src, lrv)
-  const { main, proxy, startUtcMs } = await planPair(src, lrv, from, to)
+  const { main, proxy, startUtcMs } = await planPair(await inspectPair(src, lrv), from, to)
   const space = await statfs(parent)
   check(
     space.bavail * space.bsize >= main.size + proxy.size + 8 * 1024 * 1024,

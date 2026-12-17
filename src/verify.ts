@@ -79,10 +79,17 @@ function packetHash(file: FileHandle, signal?: AbortSignal) {
   }
 }
 
-async function verifyFile(plan: FilePlan, file: Inspection, packets: boolean, signal?: AbortSignal) {
+async function verifyFile(
+  plan: FilePlan,
+  file: Inspection,
+  packets: boolean,
+  signal?: AbortSignal
+) {
   const label = file.name.preview ? 'LRV' : 'INSV'
   check(
-    file.size === plan.size && !file.clockMismatch && file.videos.every((v) => v.frames === plan.frames),
+    file.size === plan.size &&
+      !file.clockMismatch &&
+      file.videos.every((v) => v.frames === plan.frames),
     label + ' size, clock or frame count mismatch'
   )
   const source = await open(plan.source, flags)
@@ -103,7 +110,11 @@ async function verifyFile(plan: FilePlan, file: Inspection, packets: boolean, si
       for (let p = 0; p < plan.copied; p += block) {
         signal?.throwIfAborted()
         const n = Math.min(block, plan.copied - p)
-        await header(plan.movieSize + p, await readExact(source, plan.base + p, n), 'camera metadata')
+        await header(
+          plan.movieSize + p,
+          await readExact(source, plan.base + p, n),
+          'camera metadata'
+        )
       }
       if (!packets) return 0
       const from = packetHash(source, signal),
@@ -151,14 +162,20 @@ export async function verifyTrim(request: VerifyRequest): Promise<VerificationRe
   const paths = [src, lrv, original, preview]
   const before = await stamps(...paths)
   const pair = await inspectPair(original, preview)
+  const parent = await inspectPair(src, lrv)
   const range = pair.original.range
+  check(range, 'Missing trim range')
+  // Maps use original camera time. The public API uses the current input's
+  // keyframes, rounded to the same microsecond precision as inspectPair.
+  const origin = parent.original.range?.startMs ?? 0
+  const from = Math.round((range.startMs - origin) * 1000) / 1000
+  const to = Math.round((range.endMs - origin) * 1000) / 1000
   check(
-    range &&
-      (output.firstKeyframeMs === undefined || range.startMs === output.firstKeyframeMs) &&
-      (output.lastKeyframeMs === undefined || range.endMs === output.lastKeyframeMs),
+    (output.firstKeyframeMs === undefined || from === output.firstKeyframeMs) &&
+      (output.lastKeyframeMs === undefined || to === output.lastKeyframeMs),
     'Missing or unexpected trim range'
   )
-  const { main, proxy, startUtcMs } = await planPair(src, lrv, range.startMs, range.endMs)
+  const { main, proxy, startUtcMs } = await planPair(parent, from, to)
   check(pair.startUtcMs === startUtcMs, 'Unexpected trim UTC start')
   const hash = level !== 'quick'
   report.packetsVerified += await verifyFile(main, pair.original, hash, signal)

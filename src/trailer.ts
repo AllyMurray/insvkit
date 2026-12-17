@@ -1,4 +1,4 @@
-import { check, type RecordInfo } from './reader.js'
+import { check, readIndex, type Read, type RecordInfo } from './reader.js'
 
 // The end of the source interval is the timestamp of the last included frame.
 // Studio stores a rounded clip time and an original time for each video frame.
@@ -6,6 +6,7 @@ export function buildMap(first: number, frames: number, scale: number, delta: nu
   check(
     Number.isInteger(first) &&
       first >= 0 &&
+      first + frames <= 500_000 &&
       Number.isInteger(frames) &&
       frames > 1 &&
       frames <= 200000 &&
@@ -47,7 +48,7 @@ export function trailerSuffix(
   scale: number
 ) {
   const entries = records.slice().sort((a, b) => a.id - b.id)
-  check(!entries.some((r) => r.id === 61 || r.id === 128), 'Re-trimming is unsupported')
+  check(!entries.some((r) => r.id === 61 || r.id === 128), 'Expected camera metadata without edits')
   const parts: Buffer[] = []
   let cursor = copied
   function append(id: number, data: Buffer) {
@@ -75,4 +76,31 @@ export function trailerSuffix(
   const footer = Buffer.from(rawFooter)
   footer.writeUInt32LE(cursor + footer.length, 32)
   return Buffer.concat([...parts, footer])
+}
+
+// Validate the entire previous edit, including both appended directories. Only
+// the original camera payload and its index are carried over to the next cut.
+export async function cameraTrailer(
+  read: Read,
+  size: number,
+  records: RecordInfo[],
+  base: number,
+  footer: Buffer,
+  origin: number,
+  frames: number,
+  scale: number,
+  studio: boolean
+) {
+  const map = records.find((r) => r.id === 128)
+  const edit = records.find((r) => r.id === 61)
+  check(map && edit && map.offset >= base + 6, 'Missing trim records')
+  const copied = map.offset - base
+  const camera = await readIndex(read, base, map.offset)
+  const expected = trailerSuffix(camera, base, copied, footer, origin, frames, scale)
+  check(size - map.offset === expected.length, 'Unexpected trim metadata length')
+  const prior = await read(map.offset, expected.length)
+  // Studio writes an opaque value in this slot. The new map always clears it.
+  if (studio) prior.fill(0, 16, 24)
+  check(prior.equals(expected), 'Inconsistent trim metadata')
+  return { records: camera, copied }
 }

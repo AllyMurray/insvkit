@@ -20,7 +20,7 @@ test('lens and preview maps include the same first and last sync frames', async 
   }
 })
 
-test('invalid frame counts, clocks and previously edited trailers are rejected', () => {
+test('invalid frame counts, clocks and duplicate edit records are rejected', () => {
   for (const args of [
     [0, 1, 60000, 1001],
     [-1, 2, 60000, 1001],
@@ -29,5 +29,8 @@ test('invalid frame counts, clocks and previously edited trailers are rejected',
   ])
     assert.throws(() => buildMap(...args), /Unsupported/)
   for (const id of [61, 128])
-    assert.throws(() => trailerSuffix([{ id }], 0, 1, Buffer.alloc(72), 0, 121, 60000), /Re-trimming/)
+    assert.throws(
+      () => trailerSuffix([{ id }], 0, 1, Buffer.alloc(72), 0, 121, 60000),
+      /without edits/
+    )
 })

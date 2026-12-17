@@ -53,16 +53,22 @@ export interface RecordInfo {
 
 export async function directory(read: Read, size: number) {
   check(size >= 78, 'Missing Insta360 footer')
-  const tail = await read(size - 78, 78)
+  const tail = await read(size - 72, 72)
   check(
-    tail.toString('latin1', 46) === '8db42d694ccc418790edff439fe026bf' &&
-      tail.readUInt32LE(42) === 3 &&
-      tail.readUInt16LE(0) === 0,
+    tail.toString('latin1', 40) === '8db42d694ccc418790edff439fe026bf' &&
+      tail.readUInt32LE(36) === 3,
     'Expected indexed Insta360 v3 metadata'
   )
-  const base = size - tail.readUInt32LE(38)
-  const bytes = tail.readUInt32LE(2)
-  const start = size - 78 - bytes
+  const base = size - tail.readUInt32LE(32)
+  return { base, records: await readIndex(read, base, size - 72) }
+}
+
+// Each edit appends a new index. The camera's original index is still present.
+export async function readIndex(read: Read, base: number, end: number) {
+  const tag = await read(end - 6, 6)
+  check(tag.readUInt16LE(0) === 0, 'Missing metadata directory')
+  const bytes = tag.readUInt32LE(2)
+  const start = end - 6 - bytes
   check(
     base >= 8 && bytes > 0 && bytes <= 2560 && bytes % 10 === 0 && start >= base,
     'Invalid Insta360 directory bounds'
@@ -91,13 +97,16 @@ export async function directory(read: Read, size: number) {
     const prev = records[i - 1]
     check(prev.offset + prev.length + 6 <= records[i].offset, 'Overlapping metadata records')
   }
-  return { base, records }
+  return records
 }
 
 // Only accept the single, linear Studio time map seen in the X5 sample.
 // A non-linear map must never be approximated by adding its first offset.
 export async function timeMap(read: Read, rec: RecordInfo, frames: number, stepMs: number) {
-  check(rec.length === 56 + 16 * frames && rec.length <= 4 * 1024 * 1024, 'Unsupported time map size')
+  check(
+    rec.length === 56 + 16 * frames && rec.length <= 4 * 1024 * 1024,
+    'Unsupported time map size'
+  )
   const b = await read(rec.offset, rec.length)
   const count = b.readUInt32LE(12)
   const span = b.readDoubleLE(32),

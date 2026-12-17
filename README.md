@@ -31,7 +31,7 @@ Run `bun run test:package` to build, install and test a local tarball. See [Rele
 
 ## Trim a matched pair
 
-Use a camera original and preview from the same directory. Create a separate output directory first. This example keeps the interval between the first two common keyframes.
+Use a camera original and preview from the same directory, or a supported trim pair. Create a separate output directory first. This example keeps the interval between the first two common keyframes.
 
 ```ts
 import { inspectPair, trimPair } from 'insvkit'
@@ -56,11 +56,32 @@ const clip = await trimPair({
 console.log(clip.original, clip.preview, clip.verification)
 ```
 
-**Both endpoints are inclusive** and measured in milliseconds from the beginning of this segment. Choose two distinct, increasing values from `sharedKeysMs`. Adjacent intervals sharing an endpoint copy that frame twice. Frames after the last common keyframe cannot be selected as the end of a trim. AAC packets that overlap the interval are copied whole. Audio and video start at zero in the new container and their durations can differ slightly.
+**Both endpoints are inclusive** and measured in milliseconds from the beginning of the input clip. Choose two distinct, increasing values from `sharedKeysMs`. Adjacent intervals sharing an endpoint copy that frame twice. Frames after the last common keyframe cannot be selected as the end of a trim. AAC packets that overlap the interval are copied whole. Audio and video start at zero in the new container and their durations can differ slightly.
 
 Each call creates new files under a unique `x5-*/clip` folder. The writer opens inputs read-only, checks free space, flushes the outputs and runs the selected checks before publishing the directory. Pass `signal` to cancel. A rejected or interrupted job can leave a hidden `.writing-*` folder. Only use output paths returned by a successful call.
 
 **Privacy warning.** A trim can retain location data and thumbnails from outside the cut. [Review the pair before sharing it](#before-sharing-a-trim).
+
+## Trim an existing clip
+
+Pass the previous INSV and LRV paths to `inspectPair` and `trimPair`. The original camera files are optional. Always select keyframes from the **current input**. For example, given a clip with at least three shared keyframes, this removes its first keyframe interval.
+
+```ts
+const parent = { original: clip.original, preview: clip.preview }
+const { sharedKeysMs } = await inspectPair(parent.original, parent.preview)
+if (sharedKeysMs.length < 3) throw new Error('Need a longer input clip')
+
+const shorter = await trimPair({
+  ...parent,
+  outputParent: './output',
+  firstKeyframeMs: sharedKeysMs[1],
+  lastKeyframeMs: sharedKeysMs[sharedKeysMs.length - 1],
+})
+```
+
+The returned keyframe times are relative to the input. To verify this cut, call `verifyTrim({ source: parent, output: shorter })`. The output's `startUtcMs` includes all prior cuts. Read `(await inspect(shorter.original)).range` for its position in the original camera segment.
+
+Each cut replaces the previous edit records and retains the camera metadata. AAC packet selection uses the original recording clock to avoid accumulating rounding errors. Verification compares against the supplied input. It cannot detect damage already present in that input without a separate reference.
 
 ## Verification
 
@@ -104,9 +125,10 @@ The reader uses the embedded video clock for each segment and applies the mapped
 
 ## Supported writer layout
 
-- One unedited segment with indexed v3 metadata and matching camera filenames.
+- One X5 segment with indexed v3 metadata and matching camera filenames, or a matching `-trim` pair with the supported linear frame map, edit records and track layout.
+- Re-trimming has been tested with InsvKit 0.1.1 output and one X5 `Video (Original)` export from Studio 6.1.2. Other editors and layouts may be rejected. Both inputs must have the same timeline.
 - Two constant-rate 59.94 fps HEVC lens tracks, one 29.97 fps AVC preview and 48 kHz AAC audio.
-- One sample per chunk, no reordered frames and media offsets below 4 GiB.
+- One sample per chunk, with grouped AAC packets also supported on the tested Studio layout. No reordered frames. Output media offsets must fit in 32 bits.
 
 Use trusted local directories. Keep private recordings, camera dumps and logs outside the checkout. The test suite builds small synthetic containers in temporary directories and needs no camera files. The synthetic packets test container handling. Real camera decoding and Studio import need separate checks.
 

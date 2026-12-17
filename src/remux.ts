@@ -1,8 +1,7 @@
 import { boxes, clock, one, payload, type Box } from './movie.js'
 import { check, type Read } from './reader.js'
 
-// The camera layout supported here stores one sample per chunk. Rebuild only
-// the tables we understand, and fail before writing for any other layout.
+// Output is always one sample per chunk, even for a Studio preview.
 export interface Sample {
   offset: number
   length: number
@@ -27,7 +26,85 @@ function entries(type: string, values: number[], sizes = false) {
   return atom(type, sizes ? integers(0, 0, values.length) : integers(0, values.length), data)
 }
 
-async function selectTrack(read: Read, tr: Box, firstMs: number, lastMs: number) {
+interface Cut {
+  mapped: boolean
+  origin: number
+  frames: number
+  scale: number
+  first: number
+  last: number
+}
+
+// Round once on the camera clock. The parent starts with the whole AAC
+// packet containing its first picture, which can include leading audio.
+function audioPacket(frame: number, scale: number) {
+  return (frame * 1001 * 48000) / (scale * 1024)
+}
+
+const singleSample = integers(0, 1, 1, 1, 1)
+
+// Studio can group AAC packets in a single chunk. Validate the entire mapping
+// before converting selected packets to individual output chunks.
+function selectSamples(
+  sizes: Buffer,
+  offsets: Buffer,
+  wide: boolean,
+  stsc: Buffer,
+  count: number,
+  first: number,
+  stop: number
+) {
+  const chunks = offsets.readUInt32BE(4)
+  const entries = stsc.readUInt32BE(4)
+  check(
+    sizes.readUInt32BE(4) === 0 &&
+      sizes.readUInt32BE(8) === count &&
+      sizes.length === 12 + count * 4 &&
+      chunks > 0 &&
+      chunks <= count &&
+      offsets.length === 8 + chunks * (wide ? 8 : 4) &&
+      entries > 0 &&
+      entries <= chunks &&
+      stsc.length === 8 + entries * 12 &&
+      stsc.readUInt32BE(0) === 0 &&
+      stsc.readUInt32BE(8) === 1,
+    'Invalid sample tables'
+  )
+  const samples: Sample[] = []
+  let index = 0
+  let priorEnd = 0
+  for (let e = 0; e < entries; e++) {
+    const p = 8 + e * 12
+    const start = stsc.readUInt32BE(p) - 1
+    const end = e + 1 === entries ? chunks : stsc.readUInt32BE(p + 12) - 1
+    const perChunk = stsc.readUInt32BE(p + 4)
+    check(
+      start < end &&
+        end <= chunks &&
+        perChunk > 0 &&
+        stsc.readUInt32BE(p + 8) === 1 &&
+        index + (end - start) * perChunk <= count,
+      'Invalid sample-to-chunk table'
+    )
+    for (let i = start; i < end; i++) {
+      let offset = wide
+        ? Number(offsets.readBigUInt64BE(8 + 8 * i))
+        : offsets.readUInt32BE(8 + 4 * i)
+      check(offset >= priorEnd, 'Overlapping track chunks')
+      for (let k = 0; k < perChunk; k++, index++) {
+        const length = sizes.readUInt32BE(12 + index * 4)
+        check(length > 0 && Number.isSafeInteger(offset + length), 'Invalid chunk address')
+        if (index >= first && index < stop) samples.push({ offset, length, output: 0 })
+        offset += length
+      }
+      priorEnd = offset
+    }
+  }
+  check(index === count && samples.length === stop - first, 'Incomplete sample table')
+  return samples
+}
+
+async function selectTrack(read: Read, tr: Box, cut: Cut, studio: boolean) {
   const children = await boxes(read, tr)
   const tkhd = await payload(read, one(children, 'tkhd'))
   const media = await boxes(read, one(children, 'mdia'))
@@ -44,8 +121,10 @@ async function selectTrack(read: Read, tr: Box, firstMs: number, lastMs: number)
   const dinf = await payload(read, one(minf, 'dinf'))
   const table = await boxes(read, one(minf, 'stbl'))
   check(
-    table.every((b) =>
-      ['stsd', 'stts', 'ctts', 'stsc', 'stsz', 'stco', 'co64', 'stss'].includes(b.type)
+    table.every(
+      (b) =>
+        ['stsd', 'stts', 'ctts', 'stsc', 'stsz', 'stco', 'co64', 'stss'].includes(b.type) ||
+        (cut.mapped && !video && ['sgpd', 'sbgp'].includes(b.type))
     ),
     'Unsupported sample table'
   )
@@ -57,7 +136,7 @@ async function selectTrack(read: Read, tr: Box, firstMs: number, lastMs: number)
     'Unsupported codec or description count'
   )
   const stsc = await get('stsc')
-  check(stsc.equals(integers(0, 1, 1, 1, 1)), 'Expected one sample per chunk')
+  check(stsc.equals(singleSample) || (studio && !video), 'Expected one sample per chunk')
   const timing = await get('stts')
   const count = timing.readUInt32BE(8),
     delta = timing.readUInt32BE(12)
@@ -65,23 +144,50 @@ async function selectTrack(read: Read, tr: Box, firstMs: number, lastMs: number)
     timing.readUInt32BE(4) === 1 && count * delta === ticks && count <= 500_000,
     'Unsupported sample timing'
   )
-  check(
-    video || (scale === 48000 && delta === 1024 && !children.some((b) => b.type === 'edts')),
-    'Unsupported audio timeline'
-  )
+  const firstPacket = Math.floor(audioPacket(cut.origin, cut.scale))
+  const inputDuration = tkhd.readUInt32BE(20)
+  if (video) {
+    check(scale === cut.scale && delta === 1001 && count === cut.frames, 'Unexpected video clock')
+  } else {
+    check(scale === 48000 && delta === 1024, 'Unsupported audio timeline')
+    if (cut.mapped) {
+      const last = audioPacket(cut.origin + cut.frames - 1, cut.scale)
+      check(count === Math.ceil(last) - firstPacket, 'Inconsistent trim audio boundaries')
+    } else {
+      check(!children.some((b) => b.type === 'edts'), 'Unsupported audio timeline')
+    }
+  }
+  if (cut.mapped) {
+    const list = await boxes(read, one(children, 'edts'))
+    const edit = await payload(read, one(list, 'elst'))
+    const exact = (ticks * movieScale) / scale
+    check(
+      list.length === 1 &&
+        edit.equals(integers(0, 1, inputDuration, 0, 65536)) &&
+        (inputDuration === Math.round(exact) || (studio && inputDuration === Math.ceil(exact))),
+      'Unsupported trim edit list'
+    )
+  }
   if (table.some((b) => b.type === 'ctts')) {
     check((await get('ctts')).equals(integers(0, 1, count, 0)), 'Unexpected composition offsets')
   }
-  const start = (firstMs * scale) / (delta * 1000)
-  const end = (lastMs * scale) / (delta * 1000)
-  const first = video ? Math.round(start) : Math.floor(start)
-  const stop = video ? Math.round(end) + 1 : Math.ceil(end)
+  const first = video
+    ? cut.first
+    : Math.floor(audioPacket(cut.origin + cut.first, cut.scale)) - firstPacket
+  const stop = video
+    ? cut.last + 1
+    : Math.ceil(audioPacket(cut.origin + cut.last, cut.scale)) - firstPacket
   check(first >= 0 && stop > first && stop <= count, 'Incomplete track coverage')
   const kept = stop - first
   const sync: number[] = []
   if (video) {
-    check(Math.abs(first - start) < 0.0001 && Math.abs(stop - 1 - end) < 0.0001, 'Non-frame boundary')
     const keys = await get('stss')
+    if (cut.mapped) {
+      check(
+        keys.readUInt32BE(8) === 1 && keys.readUInt32BE(keys.length - 4) === count,
+        'Expected keyframes at both trim boundaries'
+      )
+    }
     for (let i = 8; i < keys.length; i += 4) {
       const sample = keys.readUInt32BE(i) - 1
       if (sample >= first && sample < stop) sync.push(sample - first + 1)
@@ -92,23 +198,18 @@ async function selectTrack(read: Read, tr: Box, firstMs: number, lastMs: number)
   const wide = table.some((b) => b.type === 'co64')
   check(wide !== table.some((b) => b.type === 'stco'), 'Ambiguous offsets')
   const offsets = await get(wide ? 'co64' : 'stco')
-  check(
-    sizes.readUInt32BE(4) === 0 &&
-      sizes.readUInt32BE(8) === count &&
-      sizes.length === 12 + count * 4 &&
-      offsets.readUInt32BE(4) === count &&
-      offsets.length === 8 + count * (wide ? 8 : 4),
-    'Invalid camera sample tables'
-  )
-  const samples: Sample[] = []
-  for (let i = first; i < stop; i++) {
-    const offset = wide ? Number(offsets.readBigUInt64BE(8 + 8 * i)) : offsets.readUInt32BE(8 + 4 * i)
-    const length = sizes.readUInt32BE(12 + 4 * i)
+  const samples = selectSamples(sizes, offsets, wide, stsc, count, first, stop)
+  const groups: Buffer[] = []
+  if (table.some((b) => b.type === 'sgpd' || b.type === 'sbgp')) {
+    // Only support a single AAC roll group covering every sample.
+    const description = await get('sgpd')
+    const roll = (n: number) => Buffer.concat([integers(0), Buffer.from('roll'), integers(1, n, 1)])
     check(
-      Number.isSafeInteger(offset) && length && (!samples.length || offset > samples.at(-1)!.offset),
-      'Invalid chunk address'
+      description.equals(Buffer.from('01000000726f6c6c0000000200000001ffff', 'hex')) &&
+        (await get('sbgp')).equals(roll(count)),
+      'Unsupported AAC roll group'
     )
-    samples.push({ offset, length, output: 0 })
+    groups.push(atom('sgpd', description), atom('sbgp', roll(kept)))
   }
   const duration = Math.round(((kept * delta) / scale) * movieScale)
   tkhd.writeUInt32BE(duration, 20)
@@ -119,7 +220,7 @@ async function selectTrack(read: Read, tr: Box, firstMs: number, lastMs: number)
       atom('stsd', stsd),
       atom('stts', integers(0, 1, kept, delta)),
       ...(video ? [entries('stss', sync)] : []),
-      atom('stsc', stsc),
+      atom('stsc', singleSample),
       entries(
         'stsz',
         samples.map((s) => s.length),
@@ -128,7 +229,8 @@ async function selectTrack(read: Read, tr: Box, firstMs: number, lastMs: number)
       entries(
         'stco',
         samples.map((s) => s.output)
-      )
+      ),
+      ...groups
     )
     const info = atom('minf', atom(mediaType, header), atom('dinf', dinf), stbl)
     const edits = atom('edts', atom('elst', integers(0, 1, duration, 0, 65536)))
@@ -139,29 +241,39 @@ async function selectTrack(read: Read, tr: Box, firstMs: number, lastMs: number)
       atom('mdia', atom('mdhd', mdhd), atom('hdlr', hdlr), info)
     )
   }
-  return { video, codec, samples, duration, encode }
+  return { video, codec, samples, duration, inputDuration, encode }
 }
 
-export async function remux(
-  read: Read,
-  size: number,
-  preview: boolean,
-  firstMs: number,
-  lastMs: number
-) {
-  const top = await boxes(read, { type: 'root', start: 0, end: size })
+export async function remux(read: Read, size: number, base: number, preview: boolean, cut: Cut) {
+  const top = await boxes(read, { type: 'root', start: 0, end: cut.mapped ? base : size })
   const media = one(top, 'mdat')
-  const trailer = one(top, 'inst')
   const movie = await boxes(read, one(top, 'moov'))
   const mvhd = await payload(read, one(movie, 'mvhd'))
-  check(mvhd[0] === 0 && trailer.end === size, 'Expected an original camera file')
+  check(mvhd[0] === 0, 'Unsupported movie clock')
+  const layout = top.map((b) => b.type).join()
+  const studio = cut.mapped && layout === 'ftyp,free,mdat,moov'
+  if (cut.mapped) {
+    check(
+      (studio || layout === 'ftyp,mdat,moov') && mvhd.readUInt32BE(12) === movieScale,
+      'Unsupported trim container'
+    )
+  } else {
+    const trailer = one(top, 'inst')
+    check(trailer.start === base && trailer.end === size, 'Expected an original camera file')
+  }
   const tracks = []
   for (const box of movie.filter((b) => b.type === 'trak'))
-    tracks.push(await selectTrack(read, box, firstMs, lastMs))
+    tracks.push(await selectTrack(read, box, cut, studio))
   check(
     tracks.map((t) => t.codec).join() === (preview ? 'avc1,mp4a' : 'hvc1,hvc1,mp4a'),
     'Expected X5 camera track order'
   )
+  if (cut.mapped) {
+    check(
+      mvhd.readUInt32BE(16) === Math.max(...tracks.map((t) => t.inputDuration)),
+      'Inconsistent trim duration'
+    )
+  }
   const chunks = tracks.flatMap((t) => t.samples).sort((a, b) => a.offset - b.offset)
   const ftyp = atom('ftyp', await payload(read, one(top, 'ftyp')))
   const runs: { offset: number; length: number }[] = []
@@ -189,7 +301,7 @@ export async function remux(
     runs,
     samples: chunks,
     moov,
-    base: trailer.start,
+    studio,
     frames: tracks[0].samples.length,
     audioPackets: tracks.at(-1)!.samples.length,
     movieSize: position + moov.length,
