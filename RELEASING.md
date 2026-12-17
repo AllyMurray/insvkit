@@ -6,7 +6,7 @@ The library is in initial development. Use a patch for compatible fixes and a mi
 
 1. Run `bun run changeset` alongside a change. Select patch or minor for `insvkit`. Commit the generated Markdown file with the code. Keep personal paths, media and private metadata out of the description.
 2. On main, the [Release workflow](https://github.com/AllyMurray/insvkit/actions/workflows/release.yml) tests the proposed version and pushes a release branch. Open the pull request using the link in the run summary. Check the version, changelog and CI before merging.
-3. Merging the version bump with all changesets consumed triggers publishing. The workflow tests the source, compiled library and packed archive, then uses npm trusted publishing to publish the same archive as `latest` with provenance. It verifies the registry SHA-512 before creating the GitHub release and tag.
+3. Merging the version bump with all changesets consumed triggers publishing. The workflow tests the source, compiled library and packed archive, then uses npm trusted publishing to publish the same archive as `latest` with provenance. It waits for the public tag and download, then checks the registry and downloaded archive against the original SHA-512 before creating the GitHub release and tag.
 
 An ordinary push with no changeset and no version bump only runs checks. To retry a failed publish, re-run failed jobs in the original run so they use the saved archive. The manual workflow input must match the exact current version on main. Existing npm versions are accepted only when their integrity matches the tested archive. Never reuse a published version for different bytes.
 

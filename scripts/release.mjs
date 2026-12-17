@@ -45,13 +45,34 @@ function plan(version) {
   appendFileSync(GITHUB_OUTPUT, 'mode=' + mode + '\nversion=' + version + '\n')
 }
 
-async function publishedIntegrity(version) {
-  const response = await fetch(registry + 'insvkit/' + version, { signal: AbortSignal.timeout(15000) })
+const sha512 = data => createHash('sha512').update(data).digest('base64')
+
+async function registryGet(path) {
+  const response = await fetch(registry + 'insvkit/' + path, { signal: AbortSignal.timeout(15000) })
   if (response.status === 404) return null
   assert.ok(response.ok, 'Registry returned HTTP ' + response.status)
-  const { dist } = await response.json()
-  assert.ok(dist.integrity, 'Missing registry integrity')
-  return dist.integrity
+  return response
+}
+
+// npm may accept an upload minutes before the public tag and download are ready.
+// Only retry reads. Never resubmit an upload during verification.
+export async function verifyPublication(version, digest, get = registryGet, sleep = delay) {
+  for (let attempt = 0; attempt <= 60; attempt++) {
+    if (attempt) await sleep(10_000)
+    const release = await get(version)
+    if (!release) continue
+    const { dist } = await release.json()
+    assert.equal(dist.integrity, 'sha512-' + digest, 'npm has different bytes for this version')
+    const latest = await get('latest')
+    if (!latest || (await latest.json()).version !== version) continue
+    const path = '-/insvkit-' + version + '.tgz'
+    assert.equal(dist.tarball, registry + 'insvkit/' + path)
+    const file = await get(path)
+    if (!file) continue
+    assert.equal(sha512(Buffer.from(await file.arrayBuffer())), digest, 'Public archive mismatch')
+    return
+  }
+  throw new Error('insvkit@' + version + ' is not yet available as latest. Check npm before retrying.')
 }
 
 async function publish(version, archive) {
@@ -61,17 +82,12 @@ async function publish(version, archive) {
   const packed = JSON.parse(run('tar', ['-xOzf', archive, 'package/package.json']))
   assert.equal(packed.name, 'insvkit')
   assert.equal(packed.version, version)
-  const digest = createHash('sha512').update(readFileSync(archive)).digest('base64')
+  const digest = sha512(readFileSync(archive))
   assert.equal(digest, process.env.EXPECTED_SHA512, 'Downloaded tarball differs from the tested artifact')
-  let remote = await publishedIntegrity(version)
-  if (remote === null) {
+  if (await registryGet(version) === null) {
     execFileSync('npm', ['publish', archive, '--access=public', '--provenance', '--tag=latest', '--registry=' + registry], { stdio: 'inherit' })
-    for (let i = 0; i < 12 && remote === null; i++) {
-      await delay(5000)
-      remote = await publishedIntegrity(version)
-    }
   }
-  assert.equal(remote, 'sha512-' + digest, 'npm does not have the tested bytes')
+  await verifyPublication(version, digest)
   console.log('Verified npm package integrity for insvkit@' + version)
 }
 
