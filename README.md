@@ -29,6 +29,54 @@ bun run test:node
 
 Run `bun run test:package` to build, install and test a local tarball. See [Releasing](https://github.com/AllyMurray/insvkit/blob/main/RELEASING.md) for the publication process. The examples use fictitious filenames.
 
+## Trim from an INSV path
+
+Pass the original INSV to `trim()`. InsvKit locates its matching LRV in the same directory, checks the pair and writes a new clip to a separate output folder. Create the output folder first.
+
+```ts
+import { trim } from 'insvkit'
+
+const clip = await trim({
+  input: './input/VID_20000101_000000_00_001.insv',
+  outputParent: './output',
+  startMs: 10_000,
+  endMs: 60_000,
+})
+
+console.log(clip.original, clip.preview, clip.verification)
+```
+
+`trim()` takes the same timing, alignment, verification, progress and cancellation options as `trimPair()`. Use `input` in place of `original` and `preview`. Both functions return a `TrimResult` and default to standard verification. You can pass a supported `-trim.insv` for a repeat cut.
+
+To inspect the pair without writing a clip, use `await inspectRecording(input)`. It returns the same `Pair` as `inspectPair(original, preview)`. Both automatic operations require a unique match by recording timestamp, segment number and edit suffix. They reject missing, ambiguous or mismatched pairs. They never generate a replacement preview.
+
+## Discover recordings
+
+`discoverRecordings(directory)` reads one directory and returns a `DiscoveredRecording[]` with one entry per segment and edit suffix. A long recording split across several segments produces several entries. Scanning ignores hidden files, unrelated extensions, subdirectories and file symlinks. Paths in the results are absolute.
+
+```ts
+import { discoverRecordings } from 'insvkit'
+
+const recordings = await discoverRecordings('./input')
+for (const item of recordings) {
+  if (item.status === 'paired') {
+    console.log(item.original.path, item.preview.path, item.fps, item.durationMs)
+  } else {
+    console.warn(item.status, item.message, item.originals, item.previews)
+  }
+}
+```
+
+| Status | Meaning |
+| --- | --- |
+| `paired` | The files passed `inspectPair()`. The writer checks additional layout and space requirements before creating output. |
+| `missing-preview` | An INSV has no matching LRV. |
+| `orphan-preview` | An LRV has no matching INSV. |
+| `duplicate` | Multiple filenames identify the same original or preview. The scanner lists all candidates. |
+| `invalid` | An unsupported filename, unreadable file, corrupt container or timing mismatch prevented inspection. |
+
+Each `RecordingIssue` includes the candidate paths and a message. Other segments remain available. A directory read failure rejects the scan. Pass `{ signal }` as the second argument to cancel between pairs. For batch trimming, pass the two paths from a paired result to `trimPair()` to avoid scanning the directory again.
+
 ## Inspect a recording
 
 In 0.5.0, **`videos` was renamed to `videoTracks`**. Use `recording.fps` for the recording rate. Use `recording.videoTracks` for individual lens details. An X5 original holds two synchronized lens tracks in one file. Its LRV preview has one video track.
@@ -202,6 +250,9 @@ Call `controller.abort()` to cancel. InsvKit awaits callbacks in order, so keep 
 
 | Function | Returns |
 | --- | --- |
+| `discoverRecordings(directory, options?)` | Inspected pairs and issues for one directory. |
+| `inspectRecording(input)` | An inspected pair located from its INSV path. |
+| `trim(request)` | The same result as `trimPair` with automatic preview lookup. |
 | `parseName(path)` | Recording and segment identifiers, suffix and preview role. |
 | `inspect(path)` | Track details, clocks, keyframes, mapped range and indexed metadata. |
 | `inspectPair(original, preview)` | Timing and naming checks, both inspections, shared keyframes and segment-local video duration. |

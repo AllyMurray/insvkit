@@ -2,14 +2,13 @@ import { constants } from 'node:fs'
 import { mkdtemp, open, realpath, rename, statfs, type FileHandle } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { inspectPair, planTrim, type TrimAlignment } from './inspect.js'
+import { findPreview } from './recordings.js'
 import { check } from './reader.js'
 import { planPair, stamps, type FilePlan } from './plan.js'
 import { createProgress, type Counter, type ProgressCallback } from './progress.js'
 import { verifyOutput, verificationLevel, type VerificationLevel } from './verify.js'
 
 interface TrimOptions {
-  original: string
-  preview: string
   outputParent: string
   /** Defaults to standard. The full check also needs FFmpeg. */
   verification?: VerificationLevel
@@ -40,10 +39,12 @@ interface KeyframeRange {
   alignment?: never
 }
 
-export type TrimRequest = TrimOptions & (TimeRange | KeyframeRange)
+type Cut = TrimOptions & (TimeRange | KeyframeRange)
+export type TrimRequest = Cut & { original: string; preview: string }
+export type AutoTrimRequest = Cut & { input: string; original?: never; preview?: never }
 
 // Check JavaScript callers too, before inspecting or writing files.
-function trimRange({ startMs, endMs, alignment, firstKeyframeMs, lastKeyframeMs }: TrimRequest) {
+function trimRange({ startMs, endMs, alignment, firstKeyframeMs, lastKeyframeMs }: Cut) {
   const message =
     'Supply either startMs and endMs or firstKeyframeMs and lastKeyframeMs. Only times accept alignment'
   if (firstKeyframeMs !== undefined || lastKeyframeMs !== undefined) {
@@ -118,14 +119,27 @@ async function emitFile(
 
 /** Create a new local pair in a new private directory. Never replaces or removes inputs. */
 export async function trimPair(request: TrimRequest) {
+  return writeTrim(request, resolve(request.original), resolve(request.preview))
+}
+
+/** Find the sibling preview for an INSV and use the same writer as trimPair. */
+export async function trim(request: AutoTrimRequest) {
+  check(
+    request.original === undefined && request.preview === undefined,
+    'Use trimPair to specify original and preview paths'
+  )
+  return writeTrim(request, resolve(request.input))
+}
+
+async function writeTrim(request: Cut, src: string, previewPathOverride?: string) {
   const { signal, ffmpegPath, outputParent } = request
-  const src = resolve(request.original),
-    lrv = resolve(request.preview)
   const mode = verificationLevel(request.verification)
   signal?.throwIfAborted()
   const { startMs, endMs, alignment } = trimRange(request)
   const progress = createProgress(request.onProgress, signal)
   await progress?.step('inspecting')
+  const lrv = previewPathOverride ?? (await findPreview(src))
+  signal?.throwIfAborted()
   const [parent, sourcePath, previewPath] = await Promise.all(
     [outputParent, src, lrv].map((p) => realpath(p))
   )

@@ -8,7 +8,7 @@ import { join, resolve } from 'node:path'
 const pkg = JSON.parse(readFileSync('package.json', 'utf8'))
 const dir = mkdtempSync(join(tmpdir(), 'insvkit-consumer-'))
 const archive = process.argv[2] ? resolve(process.argv[2]) : join(dir, 'package.tgz')
-const modules = ['decode', 'index', 'inspect', 'movie', 'plan', 'progress', 'reader', 'remux', 'timing', 'trailer', 'verify', 'writer']
+const modules = ['decode', 'index', 'inspect', 'movie', 'plan', 'progress', 'reader', 'recordings', 'remux', 'timing', 'trailer', 'verify', 'writer']
 const expected = [
   'package/package.json',
   'package/README.md',
@@ -29,15 +29,35 @@ try {
   writeFileSync(join(dir, 'smoke.mjs'), `
     import assert from 'node:assert/strict'
     import * as kit from 'insvkit'
-    for (const name of ['inspect', 'inspectPair', 'parseName', 'planTrim', 'readRecord', 'trimPair', 'verifyTrim']) {
+    for (const name of ['discoverRecordings', 'inspectRecording', 'trim', 'inspect', 'inspectPair', 'parseName', 'planTrim', 'readRecord', 'trimPair', 'verifyTrim']) {
       assert.equal(typeof kit[name], 'function', name)
     }
     assert.equal(kit.parseName('VID_20000101_000000_00_001.insv').segment, '001')
+    assert.deepEqual(await kit.discoverRecordings('.'), [])
   `)
   for (const runtime of ['node', 'bun']) execFileSync(runtime, ['smoke.mjs'], consumer)
   writeFileSync(join(dir, 'consumer.ts'), `
     import { planTrim, trimPair, verifyTrim, type Pair, type TrimAlignment, type TrimRequest } from 'insvkit'
     import type { ProgressCallback, ProgressEvent, VideoTrack } from 'insvkit'
+    import { discoverRecordings, inspectRecording, trim, type AutoTrimRequest, type DiscoveredRecording, type RecordingIssue, type TrimResult } from 'insvkit'
+    const entries: DiscoveredRecording[] = await discoverRecordings('./media')
+    for (const item of entries) {
+      if (item.status === 'paired') {
+        const inspected: Pair = await inspectRecording(item.original.path)
+        const request = { input: inspected.original.path, outputParent: 'clips', startMs: 0, endMs: 900 } satisfies AutoTrimRequest
+        const clip: TrimResult = await trim(request)
+        await trim({ input: clip.original, outputParent: 'clips', firstKeyframeMs: 0, lastKeyframeMs: 500 })
+        // @ts-expect-error Only trimPair takes an explicit preview.
+        await trim({ ...request, preview: item.preview.path })
+        // @ts-expect-error Automatic pairing preserves the range union.
+        await trim({ ...request, lastKeyframeMs: 500 })
+      } else {
+        const issue: RecordingIssue = item
+        const paths: string[] = issue.originals.concat(issue.previews)
+        // @ts-expect-error An issue has no verified pair.
+        item.original.path
+      }
+    }
     declare const pair: Pair
     const fps: number = pair.fps
     const previewRate: number = pair.preview.fps

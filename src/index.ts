@@ -9,7 +9,13 @@ export {
   type RecordInfo,
   type TrimAlignment,
 } from './inspect.js'
-export { trimPair, type TrimRequest } from './writer.js'
+export {
+  discoverRecordings,
+  inspectRecording,
+  type DiscoveredRecording,
+  type RecordingIssue,
+} from './recordings.js'
+export { trim, trimPair, type AutoTrimRequest, type TrimRequest } from './writer.js'
 export type { VideoTrack } from './movie.js'
 export type { ProgressCallback, ProgressEvent } from './progress.js'
 export {

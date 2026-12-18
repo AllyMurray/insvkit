@@ -71,7 +71,12 @@ export async function inspectPair(originalPath: string, previewPath: string) {
       a.suffix === b.suffix,
     'Original and preview names do not match'
   )
-  const [original, preview] = await Promise.all([inspect(originalPath), inspect(previewPath)])
+  // Close both file handles before a directory scan moves on from a corrupt pair.
+  const [main, proxy] = await Promise.allSettled([inspect(originalPath), inspect(previewPath)])
+  if (main.status === 'rejected') throw main.reason
+  if (proxy.status === 'rejected') throw proxy.reason
+  const original = main.value
+  const preview = proxy.value
   const [first, ...others] = [...original.videoTracks, ...preview.videoTracks]
   const tolerance = Math.max(first.stepMs, preview.videoTracks[0].stepMs) + 0.01
   check(
