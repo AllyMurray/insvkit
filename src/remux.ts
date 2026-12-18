@@ -1,5 +1,6 @@
 import { boxes, clock, one, payload, type Box } from './movie.js'
 import { check, type Read } from './reader.js'
+import { audioPacket, sameInstant, type VideoClock } from './timing.js'
 
 // Output is always one sample per chunk, even for a Studio preview.
 export interface Sample {
@@ -30,15 +31,9 @@ interface Cut {
   mapped: boolean
   origin: number
   frames: number
-  scale: number
+  video: VideoClock
   first: number
   last: number
-}
-
-// Round once on the camera clock. The parent starts with the whole AAC
-// packet containing its first picture, which can include leading audio.
-function audioPacket(frame: number, scale: number) {
-  return (frame * 1001 * 48000) / (scale * 1024)
 }
 
 const singleSample = integers(0, 1, 1, 1, 1)
@@ -144,15 +139,16 @@ async function selectTrack(read: Read, tr: Box, cut: Cut, studio: boolean) {
     timing.readUInt32BE(4) === 1 && count * delta === ticks && count <= 500_000,
     'Unsupported sample timing'
   )
-  const firstPacket = Math.floor(audioPacket(cut.origin, cut.scale))
+  const firstPacket = audioPacket(cut.video, cut.origin, 'start')
   const inputDuration = tkhd.readUInt32BE(20)
   if (video) {
-    check(scale === cut.scale && delta === 1001 && count === cut.frames, 'Unexpected video clock')
+    const rate = { timescale: scale, frameDuration: delta }
+    check(sameInstant(rate, 1, cut.video, 1) && count === cut.frames, 'Unexpected video clock')
   } else {
     check(scale === 48000 && delta === 1024, 'Unsupported audio timeline')
     if (cut.mapped) {
-      const last = audioPacket(cut.origin + cut.frames - 1, cut.scale)
-      check(count === Math.ceil(last) - firstPacket, 'Inconsistent trim audio boundaries')
+      const stop = audioPacket(cut.video, cut.origin + cut.frames - 1, 'end')
+      check(count === stop - firstPacket, 'Inconsistent trim audio boundaries')
     } else {
       check(!children.some((b) => b.type === 'edts'), 'Unsupported audio timeline')
     }
@@ -173,10 +169,10 @@ async function selectTrack(read: Read, tr: Box, cut: Cut, studio: boolean) {
   }
   const first = video
     ? cut.first
-    : Math.floor(audioPacket(cut.origin + cut.first, cut.scale)) - firstPacket
+    : audioPacket(cut.video, cut.origin + cut.first, 'start') - firstPacket
   const stop = video
     ? cut.last + 1
-    : Math.ceil(audioPacket(cut.origin + cut.last, cut.scale)) - firstPacket
+    : audioPacket(cut.video, cut.origin + cut.last, 'end') - firstPacket
   check(first >= 0 && stop > first && stop <= count, 'Incomplete track coverage')
   const kept = stop - first
   const sync: number[] = []
@@ -212,6 +208,7 @@ async function selectTrack(read: Read, tr: Box, cut: Cut, studio: boolean) {
     groups.push(atom('sgpd', description), atom('sbgp', roll(kept)))
   }
   const duration = Math.round(((kept * delta) / scale) * movieScale)
+  check(duration > 0 && duration < 2 ** 32, 'Track duration must fit in 32 bits')
   tkhd.writeUInt32BE(duration, 20)
   mdhd.writeUInt32BE(kept * delta, 16)
   function encode() {

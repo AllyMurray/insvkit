@@ -8,7 +8,7 @@ import { join, resolve } from 'node:path'
 const pkg = JSON.parse(readFileSync('package.json', 'utf8'))
 const dir = mkdtempSync(join(tmpdir(), 'insvkit-consumer-'))
 const archive = process.argv[2] ? resolve(process.argv[2]) : join(dir, 'package.tgz')
-const modules = ['decode', 'index', 'inspect', 'movie', 'plan', 'progress', 'reader', 'remux', 'trailer', 'verify', 'writer']
+const modules = ['decode', 'index', 'inspect', 'movie', 'plan', 'progress', 'reader', 'remux', 'timing', 'trailer', 'verify', 'writer']
 const expected = [
   'package/package.json',
   'package/README.md',
@@ -37,8 +37,14 @@ try {
   for (const runtime of ['node', 'bun']) execFileSync(runtime, ['smoke.mjs'], consumer)
   writeFileSync(join(dir, 'consumer.ts'), `
     import { planTrim, trimPair, verifyTrim, type Pair, type TrimAlignment, type TrimRequest } from 'insvkit'
-    import type { ProgressCallback, ProgressEvent } from 'insvkit'
+    import type { ProgressCallback, ProgressEvent, VideoTrack } from 'insvkit'
     declare const pair: Pair
+    const fps: number = pair.fps
+    const previewRate: number = pair.preview.fps
+    const lens: VideoTrack = pair.original.videoTracks[0]
+    const rate: number = lens.timescale / lens.frameDuration
+    // @ts-expect-error Renamed in 0.5.0.
+    pair.original.videos
     declare const alignment: TrimAlignment
     const paths = { original: 'video.insv', preview: 'preview.lrv', outputParent: 'clips' }
     const times = { ...paths, startMs: 100, endMs: 900 } satisfies TrimRequest

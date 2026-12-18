@@ -1,4 +1,5 @@
 import { check, type Read } from './reader.js'
+import { frameAt, keyTime, sameInstant, timeAt } from './timing.js'
 
 export interface Box {
   type: string
@@ -107,23 +108,30 @@ async function video(read: Read, t: Box[], media: Box[]) {
   const count = sync.readUInt32BE(4)
   check(count > 0 && count <= 100000 && sync.length === 8 + 4 * count, 'Invalid sync samples')
   const keysMs: number[] = []
+  const rate = { timescale: scale, frameDuration: delta }
   let previous = 0
   for (let i = 0; i < count; i++) {
     const frame = sync.readUInt32BE(8 + i * 4)
     check(frame > previous && frame <= frames, 'Invalid keyframe index')
-    keysMs.push(Math.round((((frame - 1) * delta) / scale) * 1e6) / 1000)
+    const ms = keyTime(rate, frame - 1)
+    check(frameAt(rate, ms) === frame - 1, 'Ambiguous keyframe timestamp')
+    keysMs.push(ms)
     previous = frame
   }
   return {
     utcMs,
     frames,
-    stepMs: (delta / scale) * 1000,
+    ...rate,
+    fps: scale / delta,
+    stepMs: timeAt(rate, 1),
     keysMs,
     codec: codec.toString('latin1', 12, 16),
     width: codec.readUInt16BE(40),
     height: codec.readUInt16BE(42),
   }
 }
+
+export type VideoTrack = Awaited<ReturnType<typeof video>>
 
 export async function movie(read: Read, base: number) {
   // Camera files wrap the trailing data in an inst box. Studio can append it directly.
@@ -133,28 +141,28 @@ export async function movie(read: Read, base: number) {
   one(top, 'mdat')
   const moov = await boxes(read, one(top, 'moov'))
   const { utcMs, ticks, scale } = await clock(read, one(moov, 'mvhd'))
-  const videos: Awaited<ReturnType<typeof video>>[] = []
+  const videoTracks: VideoTrack[] = []
   const audio: (number | null)[] = []
   for (const track of moov.filter((b) => b.type === 'trak')) {
     const children = await boxes(read, track)
     const media = await boxes(read, one(children, 'mdia'))
     const kind = (await payload(read, one(media, 'hdlr'), 12)).toString('latin1', 8, 12)
-    if (kind === 'vide') videos.push(await video(read, children, media))
+    if (kind === 'vide') videoTracks.push(await video(read, children, media))
     if (kind === 'soun') audio.push(await aacPacketCount(read, media))
   }
+  const first = videoTracks[0]
   check(
-    videos.length > 0 &&
-      videos.every(
-        (v) =>
-          v.utcMs === videos[0].utcMs && v.frames === videos[0].frames && v.stepMs === videos[0].stepMs
-      ),
+    first && videoTracks.every(
+      (v) => v.utcMs === first.utcMs && v.frames === first.frames && sameInstant(v, 1, first, 1)
+    ),
     'Inconsistent lens clocks'
   )
   return {
     containerUtcMs: utcMs,
-    segmentUtcMs: videos[0].utcMs,
+    segmentUtcMs: first.utcMs,
+    fps: first.fps,
     durationMs: (ticks / scale) * 1000,
-    videos,
+    videoTracks,
     audioPackets: audio.length === 1 ? audio[0] : null,
   }
 }

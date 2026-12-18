@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process'
 import { check } from './reader.js'
+import { frameAt } from './timing.js'
 import type { Pair } from './inspect.js'
 import type { Progress } from './progress.js'
 
@@ -102,7 +103,7 @@ export async function decodeAndSeek(
   progress?: Progress
 ) {
   const roles = ['original', 'preview'] as const
-  const tracks = roles.flatMap((role) => pair[role].videos)
+  const tracks = roles.flatMap((role) => pair[role].videoTracks)
   const decoded = progress?.counter('decoding', tracks.reduce((n, v) => n + v.frames, 0))
   const checks: { role: (typeof roles)[number]; track: number; ms: number; crc: string }[] = []
   let audioSamples = 0,
@@ -110,10 +111,10 @@ export async function decodeAndSeek(
     seeks = 0
   for (const role of roles) {
     const file = pair[role]
-    const video = file.videos.map((v) => ({
+    const video = file.videoTracks.map((v) => ({
       count: 0,
       frames: v.frames,
-      keys: new Map(v.keysMs.map((ms) => [Math.round(ms / v.stepMs), ms])),
+      keys: new Map(v.keysMs.map((ms) => [frameAt(v, ms), ms])),
     }))
     let samples = 0
     await decoded?.(role, 0)

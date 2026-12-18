@@ -3,7 +3,9 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 // Small, deterministic sample tables and opaque four-byte packets.
-function camera(preview, periods, extraRecords) {
+function camera(preview, periods, extraRecords, rate) {
+  const [timescale, frameDuration, keyInterval] = rate
+  const durationMs = (periods * keyInterval * frameDuration * 1000) / timescale
   function words(...nums) {
     const bytes = Buffer.alloc(4 * nums.length)
     nums.forEach((n, i) => bytes.writeUInt32BE(n, i * 4))
@@ -18,10 +20,10 @@ function camera(preview, periods, extraRecords) {
   const packets = []
   function track(codec) {
     const video = codec !== 'mp4a'
-    const count = video ? (preview ? 30 : 60) * periods : Math.ceil((1001 * periods * 48) / 1024)
-    const keys = Array.from({ length: periods }, (_, i) => 1 + (preview ? 30 : 60) * i)
-    const scale = video ? (preview ? 30000 : 60000) : 48000
-    const delta = video ? 1001 : 1024
+    const count = video ? keyInterval * periods : Math.ceil((durationMs * 48) / 1024)
+    const keys = Array.from({ length: periods }, (_, i) => 1 + keyInterval * i)
+    const scale = video ? timescale : 48000
+    const delta = video ? frameDuration : 1024
     const offsets = []
     for (let i = 0; i < count; i++) {
       offsets.push(pos)
@@ -72,19 +74,23 @@ function camera(preview, periods, extraRecords) {
   return Buffer.concat([
     ftyp,
     box('mdat', ...packets),
-    box('moov', box('mvhd', clock(1000, periods * 1001)), ...tracks),
+    box('moov', box('mvhd', clock(1000, Math.round(durationMs))), ...tracks),
     box('inst', record, index, footer),
   ])
 }
 
-export async function fixture(t, periods = 2, extraRecords = []) {
+export async function fixture(t, periods = 2, extraRecords = [], rates = {}) {
+  const originalRate = rates.original ?? [60000, 1001, 60]
+  const previewRate = rates.preview ?? [30000, 1001, 30]
   const root = await mkdtemp(join(tmpdir(), 'verify-'))
   t.after(() => rm(root, { recursive: true, force: true }))
   const outputParent = join(root, 'outputs')
   await mkdir(outputParent)
   const original = join(root, 'VID_20000101_000000_00_002.insv')
   const preview = join(root, 'LRV_20000101_000000_01_002.lrv')
-  await writeFile(original, camera(false, periods, extraRecords), { mode: 0o400 })
-  await writeFile(preview, camera(true, periods, extraRecords), { mode: 0o400 })
-  return { original, preview, outputParent, firstKeyframeMs: 0, lastKeyframeMs: 1001 }
+  await writeFile(original, camera(false, periods, extraRecords, originalRate), { mode: 0o400 })
+  await writeFile(preview, camera(true, periods, extraRecords, previewRate), { mode: 0o400 })
+  const [scale, delta, interval] = originalRate
+  const lastKeyframeMs = Math.round((interval * delta * 1e6) / scale) / 1000
+  return { original, preview, outputParent, firstKeyframeMs: 0, lastKeyframeMs }
 }

@@ -1,8 +1,10 @@
 import { check, readIndex, type Read, type RecordInfo } from './reader.js'
+import { timeAt, type VideoClock } from './timing.js'
 
 // The end of the source interval is the timestamp of the last included frame.
 // Studio stores a rounded clip time and an original time for each video frame.
-export function buildMap(first: number, frames: number, scale: number, delta: number) {
+export function buildMap(first: number, frames: number, video: VideoClock) {
+  const { timescale, frameDuration } = video
   check(
     Number.isInteger(first) &&
       first >= 0 &&
@@ -10,15 +12,16 @@ export function buildMap(first: number, frames: number, scale: number, delta: nu
       Number.isInteger(frames) &&
       frames > 1 &&
       frames <= 200000 &&
-      delta === 1001 &&
-      (scale === 30000 || scale === 60000),
+      Number.isInteger(timescale) && timescale > 0 && timescale < 2 ** 32 &&
+      Number.isInteger(frameDuration) && frameDuration > 0 && frameDuration < 2 ** 32 &&
+      Number.isSafeInteger((first + frames) * frameDuration * 1000),
     'Unsupported time map'
   )
   const data = Buffer.alloc(56 + 16 * frames)
   // Leave the two undocumented fields at offsets 16 and 24 zero-filled.
   const fields = [32, 1, 16 * frames, frames]
   fields.forEach((n, i) => data.writeUInt32LE(n, i * 4))
-  const ms = (frame: number) => (frame * delta * 1000) / scale
+  const ms = (frame: number) => timeAt(video, frame)
   data.writeDoubleLE(ms(frames - 1), 32)
   data.writeDoubleLE(ms(first), 40)
   data.writeDoubleLE(ms(first + frames - 1), 48)
@@ -45,7 +48,7 @@ export function trailerSuffix(
   rawFooter: Buffer,
   first: number,
   frames: number,
-  scale: number
+  video: VideoClock
 ) {
   const entries = records.slice().sort((a, b) => a.id - b.id)
   check(!entries.some((r) => r.id === 61 || r.id === 128), 'Expected camera metadata without edits')
@@ -66,7 +69,7 @@ export function trailerSuffix(
     parts.push(rec, directory)
     cursor += rec.length + directory.length
   }
-  append(128, buildMap(first, frames, scale, 1001))
+  append(128, buildMap(first, frames, video))
   const edit = Buffer.alloc(28)
   edit.write('TEO1')
   edit.writeUInt16LE(1, 4)
@@ -88,7 +91,7 @@ export async function cameraTrailer(
   footer: Buffer,
   origin: number,
   frames: number,
-  scale: number,
+  video: VideoClock,
   studio: boolean
 ) {
   const map = records.find((r) => r.id === 128)
@@ -96,7 +99,7 @@ export async function cameraTrailer(
   check(map && edit && map.offset >= base + 6, 'Missing trim records')
   const copied = map.offset - base
   const camera = await readIndex(read, base, map.offset)
-  const expected = trailerSuffix(camera, base, copied, footer, origin, frames, scale)
+  const expected = trailerSuffix(camera, base, copied, footer, origin, frames, video)
   check(size - map.offset === expected.length, 'Unexpected trim metadata length')
   const prior = await read(map.offset, expected.length)
   // Studio writes an opaque value in this slot. The new map always clears it.

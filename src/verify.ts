@@ -6,6 +6,7 @@ import { check } from './reader.js'
 import { inspectPair, type Inspection, type Pair } from './inspect.js'
 import { planPair, stamps, type FilePlan } from './plan.js'
 import { decodeAndSeek } from './decode.js'
+import { frameAt, keyTime } from './timing.js'
 import { createProgress, type Counter, type Progress, type ProgressCallback } from './progress.js'
 
 export type VerificationLevel = 'none' | 'quick' | 'standard' | 'full'
@@ -95,7 +96,7 @@ async function verifyFile(
   check(
     file.size === plan.size &&
       !file.clockMismatch &&
-      file.videos.every((v) => v.frames === plan.frames),
+      file.videoTracks.every((v) => v.frames === plan.frames),
     label + ' size, clock or frame count mismatch'
   )
   const source = await open(plan.source, flags)
@@ -185,9 +186,10 @@ export async function verifyOutput(
   check(range, 'Missing trim range')
   // Maps use original camera time. The public API uses the current input's
   // keyframes, rounded to the same microsecond precision as inspectPair.
-  const origin = parent.original.range?.startMs ?? 0
-  const from = Math.round((range.startMs - origin) * 1000) / 1000
-  const to = Math.round((range.endMs - origin) * 1000) / 1000
+  const video = parent.original.videoTracks[0]
+  const origin = frameAt(video, parent.original.range?.startMs ?? 0)
+  const from = keyTime(video, frameAt(video, range.startMs) - origin)
+  const to = keyTime(video, frameAt(video, range.endMs) - origin)
   check(
     (output.firstKeyframeMs === undefined || from === output.firstKeyframeMs) &&
       (output.lastKeyframeMs === undefined || to === output.lastKeyframeMs),

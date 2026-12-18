@@ -4,6 +4,7 @@ import { check, withFile } from './reader.js'
 import { checkKeyframes, type Inspection, type Pair } from './inspect.js'
 import { remux } from './remux.js'
 import { cameraTrailer, trailerSuffix } from './trailer.js'
+import { frameAt, sameInstant, timeAt } from './timing.js'
 
 async function stamp(path: string) {
   const st = await lstat(path, { bigint: true })
@@ -12,22 +13,22 @@ async function stamp(path: string) {
 }
 
 async function prepare(file: Inspection, firstMs: number, lastMs: number) {
-  const scale = file.name.preview ? 30000 : 60000
-  const frame = (ms: number) => Math.round((ms * scale) / 1001000)
+  const video = file.videoTracks[0]
   const mapped = file.range !== null
-  const origin = frame(file.range?.startMs ?? 0)
-  const frames = file.videos[0].frames
+  const origin = frameAt(video, file.range?.startMs ?? 0)
+  const frames = video.frames
   check(
     (mapped ? file.name.suffix === '-trim' : !file.name.suffix) &&
       !file.clockMismatch &&
       file.startUtcMs !== null &&
-      file.videos.every((v) => Math.abs(v.stepMs - 1001000 / scale) < 1e-8),
-    'Expected an X5 59.94 fps original and 29.97 fps preview or a supported trim'
+      origin + frames <= 500_000,
+    'Expected an X5 camera file or a supported trim'
   )
-  const first = frame(firstMs)
-  const last = frame(lastMs)
-  const startMs = ((origin + first) * 1001000) / scale
-  const endMs = ((origin + last) * 1001000) / scale
+  const first = frameAt(video, firstMs)
+  const last = frameAt(video, lastMs)
+  const startFrame = origin + first
+  const startMs = timeAt(video, startFrame)
+  const endMs = timeAt(video, origin + last)
   return withFile(file.path, async (read, size) => {
     const footer = await read(size - 72, 72)
     const base = size - footer.readUInt32LE(32)
@@ -36,7 +37,7 @@ async function prepare(file: Inspection, firstMs: number, lastMs: number) {
       mapped,
       origin,
       frames,
-      scale,
+      video,
       first,
       last,
     })
@@ -49,17 +50,18 @@ async function prepare(file: Inspection, firstMs: number, lastMs: number) {
           footer,
           origin,
           frames,
-          scale,
+          video,
           track.studio
         )
       : { copied: size - base - 72, records: file.records }
     check(copied > 0, 'Empty camera metadata')
-    const suffix = trailerSuffix(records, base, copied, footer, origin + first, track.frames, scale)
+    const suffix = trailerSuffix(records, base, copied, footer, startFrame, track.frames, video)
     return {
       ...track,
       base,
       copied,
       suffix,
+      startFrame,
       startMs,
       endMs,
       size: track.movieSize + copied + suffix.length,
@@ -79,9 +81,12 @@ export async function planPair(pair: Pair, from: number, to: number) {
   checkKeyframes(pair, from, to)
   const main = await prepare(pair.original, from, to)
   const proxy = await prepare(pair.preview, from, to)
+  const lens = pair.original.videoTracks[0]
+  const preview = pair.preview.videoTracks[0]
   check(
     main.audioPackets === proxy.audioPackets &&
-      main.frames === (proxy.frames - 1) * 2 + 1 &&
+      sameInstant(lens, main.startFrame, preview, proxy.startFrame) &&
+      sameInstant(lens, main.frames - 1, preview, proxy.frames - 1) &&
       main.startMs === proxy.startMs &&
       main.endMs === proxy.endMs &&
       main.studio === proxy.studio,

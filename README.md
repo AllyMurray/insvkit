@@ -29,6 +29,22 @@ bun run test:node
 
 Run `bun run test:package` to build, install and test a local tarball. See [Releasing](https://github.com/AllyMurray/insvkit/blob/main/RELEASING.md) for the publication process. The examples use fictitious filenames.
 
+## Inspect a recording
+
+In 0.5.0, **`videos` was renamed to `videoTracks`**. Use `recording.fps` for the recording rate. Use `recording.videoTracks` for individual lens details. An X5 original holds two synchronized lens tracks in one file. Its LRV preview has one video track.
+
+```ts
+import { inspect } from 'insvkit'
+
+const recording = await inspect('./input/VID_20000101_000000_00_001.insv')
+console.log(recording.fps, recording.durationMs, recording.startUtcMs)
+for (const track of recording.videoTracks) {
+  console.log(track.codec, track.width, track.height, track.fps)
+}
+```
+
+Each `VideoTrack` gives the encoded dimensions of that track. Its exact rate is `timescale` (ticks per second) divided by `frameDuration` (ticks per frame). For example, `60000 / 1001` gives about 59.94 fps. With `inspectPair()`, `pair.fps` is the original's rate and `pair.preview.fps` is the preview's rate. Use `pair.sharedKeysMs` for valid lossless cut points. Keyframe spacing can vary independently of frame rate.
+
 ## Trim by time
 
 Use a camera original and preview from the same directory, or a supported trim pair. Create a separate output directory first. This example keeps the footage from 10 to 60 seconds in the current input.
@@ -200,7 +216,8 @@ The reader uses the embedded video clock for each segment and applies the mapped
 
 - One X5 segment with indexed v3 metadata and matching camera filenames, or a matching `-trim` pair with the supported linear frame map, edit records and track layout.
 - Re-trimming has been tested with InsvKit 0.1.1 output and one X5 `Video (Original)` export from Studio 6.1.2. Other editors and layouts may be rejected. Both inputs must have the same timeline.
-- Two constant-rate 59.94 fps HEVC lens tracks, one 29.97 fps AVC preview and 48 kHz AAC audio.
+- Two synchronized constant-rate HEVC lens tracks, a constant-rate AVC preview and 48 kHz AAC audio. The writer reads each file's timing and requires shared keyframes at both endpoints. The preview can run at the same rate or a different rate.
+- Real X5 testing covers 59.94 fps originals with 29.97 fps previews. Tests with generated files cover additional integer and fractional rates. Check other camera modes in Studio before relying on them.
 - One sample per chunk, with grouped AAC packets also supported on the tested Studio layout. No reordered frames. Output media offsets must fit in 32 bits.
 
 Use trusted local directories. Keep private recordings, camera dumps and logs outside the checkout. The test suite builds small synthetic containers in temporary directories and needs no camera files. The synthetic packets test container handling. Real camera decoding and Studio import need separate checks.

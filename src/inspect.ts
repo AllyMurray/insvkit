@@ -1,6 +1,7 @@
 import { basename, dirname, resolve } from 'node:path'
 import { check, directory, timeMap, withFile } from './reader.js'
 import { movie } from './movie.js'
+import { audioPacket, frameAt, sameInstant, timeAt } from './timing.js'
 export type { RecordInfo } from './reader.js'
 
 export function parseName(path: string) {
@@ -19,8 +20,8 @@ export async function inspect(path: string) {
   return withFile(path, async (read, size) => {
     const { base, records } = await directory(read, size)
     const media = await movie(read, base)
-    const v = media.videos[0]
-    check(media.videos.length === (name.preview ? 1 : 2), 'Unexpected video track count')
+    const v = media.videoTracks[0]
+    check(media.videoTracks.length === (name.preview ? 1 : 2), 'Unexpected video track count')
     const map = records.find((r) => r.id === 128)
     const range = map ? await timeMap(read, map, v.frames, v.stepMs) : null
     const clockMismatch = media.containerUtcMs !== media.segmentUtcMs
@@ -47,15 +48,15 @@ export async function readRecord(path: string, id: number) {
 // than a video frame. Require an exact explanation from both audio clocks.
 function matchesMappedAudio(original: Inspection, preview: Inspection) {
   if (!original.range) return false
-  const { startMs, endMs } = original.range
-  const packets = Math.ceil((endMs * 48) / 1024) - Math.floor((startMs * 48) / 1024)
+  const v = original.videoTracks[0]
+  const start = frameAt(v, original.range.startMs)
+  const packets = audioPacket(v, start + v.frames - 1, 'end') - audioPacket(v, start, 'start')
   const audioMs = (packets * 1024) / 48
-  return [original, preview].every(
-    (file) =>
-      file.audioPackets === packets &&
-      Math.abs(file.durationMs - Math.max(audioMs, file.videos[0].frames * file.videos[0].stepMs)) <=
-        0.001
-  )
+  return [original, preview].every((file) => {
+    const track = file.videoTracks[0]
+    const duration = Math.max(audioMs, timeAt(track, track.frames))
+    return file.audioPackets === packets && Math.abs(file.durationMs - duration) <= 0.001
+  })
 }
 
 export async function inspectPair(originalPath: string, previewPath: string) {
@@ -71,24 +72,34 @@ export async function inspectPair(originalPath: string, previewPath: string) {
     'Original and preview names do not match'
   )
   const [original, preview] = await Promise.all([inspect(originalPath), inspect(previewPath)])
+  const [first, ...others] = [...original.videoTracks, ...preview.videoTracks]
+  const tolerance = Math.max(first.stepMs, preview.videoTracks[0].stepMs) + 0.01
   check(
     original.segmentUtcMs === preview.segmentUtcMs &&
       original.startUtcMs === preview.startUtcMs &&
       original.range?.endMs === preview.range?.endMs &&
       original.range?.startMs === preview.range?.startMs &&
-      Math.abs(original.durationMs - preview.durationMs) <= preview.videos[0].stepMs + 0.01,
+      Math.abs(original.durationMs - preview.durationMs) <= tolerance,
     'Original and preview timing does not match'
   )
-  const [first, ...others] = [...original.videos, ...preview.videos]
   const sets = others.map((v) => new Set(v.keysMs))
-  const sharedKeysMs = first.keysMs.filter((t) => sets.every((s) => s.has(t)))
-  const durationMs = first.frames * first.stepMs
+  const sharedKeysMs = first.keysMs.filter((t) =>
+    others.every((v, i) => sets[i].has(t) && sameInstant(first, frameAt(first, t), v, frameAt(v, t)))
+  )
+  const durationMs = timeAt(first, first.frames)
   const aligned = Math.abs(original.durationMs - durationMs) <= first.stepMs + 0.01
   check(
     sharedKeysMs.length && (aligned || matchesMappedAudio(original, preview)),
     'No usable shared timeline'
   )
-  return { original, preview, sharedKeysMs, durationMs, startUtcMs: original.startUtcMs }
+  return {
+    original,
+    preview,
+    fps: original.fps,
+    sharedKeysMs,
+    durationMs,
+    startUtcMs: original.startUtcMs,
+  }
 }
 export type Pair = Awaited<ReturnType<typeof inspectPair>>
 
