@@ -126,6 +126,39 @@ for (const track of recording.videoTracks) {
 
 Each `VideoTrack` gives the encoded dimensions of that track. Its exact rate is `timescale` (ticks per second) divided by `frameDuration` (ticks per frame). For example, `60000 / 1001` gives about 59.94 fps. With `inspectPair()`, `pair.fps` is the original's rate and `pair.preview.fps` is the preview's rate. Use `pair.sharedKeysMs` for valid lossless cut points. Keyframe spacing can vary independently of frame rate.
 
+## Read camera settings and telemetry
+
+```ts
+import { readMetadata, readTelemetry } from 'insvkit'
+
+const input = './input/VID_20000101_000000_00_001.insv'
+const camera = await readMetadata(input)
+console.log(camera.cameraModel, camera.firmwareVersion, camera.colorProfile)
+console.log(camera.hasGyro, camera.hasExposure, camera.hasGps)
+
+const samples = await readTelemetry(input, {
+  startMs: 0,
+  endMs: Math.min(1000, camera.durationMs),
+})
+console.log(samples.imu?.length, samples.exposure?.length)
+```
+
+`readMetadata()` returns selected camera settings and stream availability, excluding the serial number and GPS coordinates. `nominalFps` is the camera setting. `fps`, `width` and `height` describe the encoded video track in this file. `durationMs` here covers the video frames. Missing camera settings are `null`.
+
+`readTelemetry()` defaults to motion and exposure. To request location explicitly, pass `{ streams: ['gps'] }`. GPS is sensitive and can reveal where a recording was made. Only records embedded in the supplied file are read. For a multi-segment recording, read each segment separately and add its `offsetMs` to local sample times.
+
+| Stream | Contents |
+| --- | --- |
+| `imu` | Camera-axis acceleration in g and angular velocity in radians per second, using the recorded ranges and IMU timing offset. |
+| `exposure` | Shutter duration in seconds for each recorded exposure timestamp. |
+| `gps` | UTC milliseconds, position in degrees, speed in m/s, heading in degrees and altitude in meters. Repeated fixes are retained. Void fixes have `valid: false` and null measurements. |
+
+Sample `timeMs` is relative to the current input. The optional interval includes `startMs` and excludes `endMs`. Trim offsets are applied before filtering. The default interval spans the video. A stream is `null` when absent, unrequested or missing required timing or scaling information. An empty array means a readable stream had no samples in the interval. Availability flags describe record presence, which alone cannot guarantee usable samples.
+
+This reader supports indexed X5 camera information, motion, exposure and GPS records (IDs 1, 3, 4 and 7). GPS requires the precise first-frame UTC anchor to agree with the segment clock within one second. Motion uses the device clock without drift correction. Malformed records reject the read. Each stream must fit the existing 16 MiB record read budget. A time window limits returned samples. Pass `signal` for cancellation.
+
+The format is reverse engineered. The [X5 format notes](https://github.com/Schabo/orbis-reframe/blob/main/docs/formats/insta360-x5.md) and [telemetry-parser record definitions](https://github.com/AdrianEddy/telemetry-parser/blob/master/src/insta360/record.rs) informed the field layouts. GPS decoding has been tested with synthetic records. Motion and exposure have also been checked on X5 footage.
+
 ## Trim by time
 
 Use a camera original and preview from the same directory, or a supported trim pair. Create a separate output directory first. This example keeps the footage from 10 to 60 seconds in the current input.
@@ -318,6 +351,8 @@ Call `controller.abort()` to cancel. InsvKit awaits callbacks in order, so keep 
 | `inspect(path)` | Track details, clocks, keyframes, mapped range and indexed metadata. |
 | `inspectPair(original, preview)` | Timing and naming checks, both inspections, shared keyframes and segment-local video duration. |
 | `readRecord(path, id)` | Raw metadata bytes or `null` if absent. The metadata read budget is 16 MiB per call. |
+| `readMetadata(path)` | Camera settings, encoded dimensions, video timing and record availability. |
+| `readTelemetry(path, options?)` | Clip-local motion and exposure samples, with optional GPS. |
 | `planTrim(pair, startMs, endMs, alignment?)` | Requested times, inclusive shared keyframes (`fromMs`, `toMs`) and UTC start when known. |
 | `trimPair(request)` | New paths, requested times, selected keyframes, UTC start, byte and sample counts, and verification report. |
 | `verifyTrim(request)` | A read-only check against the original pair. Returns a verification report. |

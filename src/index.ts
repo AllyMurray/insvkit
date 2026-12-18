@@ -1,4 +1,9 @@
 export { InsvKitError, type InsvKitErrorCode, type InsvKitErrorDetails } from './errors.js'
+export { readMetadata, type CameraMetadata } from './metadata.js'
+export {
+  readTelemetry, type Telemetry, type TelemetryOptions, type TelemetryStream,
+  type ImuSample, type ExposureSample, type GpsSample,
+} from './telemetry.js'
 export {
   inspect,
   inspectPair,

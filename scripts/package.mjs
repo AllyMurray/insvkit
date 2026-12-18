@@ -8,7 +8,7 @@ import { join, resolve } from 'node:path'
 const pkg = JSON.parse(readFileSync('package.json', 'utf8'))
 const dir = mkdtempSync(join(tmpdir(), 'insvkit-consumer-'))
 const archive = process.argv[2] ? resolve(process.argv[2]) : join(dir, 'package.tgz')
-const modules = ['decode', 'errors', 'index', 'inspect', 'movie', 'plan', 'progress', 'reader', 'recordings', 'remux', 'segments', 'timing', 'trailer', 'verify', 'writer']
+const modules = ['decode', 'errors', 'index', 'inspect', 'metadata', 'movie', 'plan', 'progress', 'reader', 'recordings', 'remux', 'segments', 'telemetry', 'timing', 'trailer', 'verify', 'writer']
 const expected = [
   'package/package.json',
   'package/README.md',
@@ -35,6 +35,8 @@ try {
     assert.equal(kit.parseName('VID_20000101_000000_00_001.insv').segment, '001')
     assert.deepEqual(await kit.discoverRecordings('.'), [])
     assert.equal(typeof kit.trimRecording, 'function')
+    assert.equal(typeof kit.readMetadata, 'function')
+    assert.equal(typeof kit.readTelemetry, 'function')
     assert.throws(() => kit.parseName('bad'), e => e instanceof kit.InsvKitError && e.code === 'INVALID_FILENAME')
   `)
   for (const runtime of ['node', 'bun']) execFileSync(runtime, ['smoke.mjs'], consumer)
@@ -49,6 +51,12 @@ try {
     }
     import { discoverRecordings, inspectRecording, trim, type AutoTrimRequest, type DiscoveredRecording, type RecordingIssue, type TrimResult } from 'insvkit'
     const entries: DiscoveredRecording[] = await discoverRecordings('./media')
+    import { readMetadata, readTelemetry, type CameraMetadata, type Telemetry } from 'insvkit'
+    const camera: CameraMetadata = await readMetadata('input.insv')
+    const samples: Telemetry = await readTelemetry('input.insv', { streams: ['imu', 'gps'] })
+    const speed: number | null | undefined = samples.gps?.[0]?.speedMps
+    // @ts-expect-error Unsupported stream name.
+    await readTelemetry('input.insv', { streams: ['speed'] })
     import { trimRecording, type Recording, type RecordingTrimResult } from 'insvkit'
     const recording: Recording = await inspectRecording('input.insv', { segments: 'all' })
     const timeline = { input: recording, startMs: 0, endMs: recording.durationMs, outputParent: 'clips' }

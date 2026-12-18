@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 // Small, deterministic sample tables and opaque four-byte packets.
-function camera(preview, periods, extraRecords, rate) {
+function camera(preview, periods, extraRecords, rate, cameraInfo) {
   const [timescale, frameDuration, keyInterval] = rate
   const durationMs = (periods * keyInterval * frameDuration * 1000) / timescale
   function words(...nums) {
@@ -52,7 +52,7 @@ function camera(preview, periods, extraRecords, rate) {
     )
   }
   const tracks = (preview ? ['avc1', 'mp4a'] : ['hvc1', 'hvc1', 'mp4a']).map(track)
-  const records = [[1, Buffer.from([42, 17])], ...extraRecords]
+  const records = [[1, cameraInfo ?? Buffer.from([42, 17])], ...extraRecords]
   const index = Buffer.alloc(records.length * 10 + 6)
   index.writeUInt32LE(records.length * 10, index.length - 4)
   const chunks = []
@@ -88,8 +88,8 @@ export async function fixture(t, periods = 2, extraRecords = [], rates = {}) {
   await mkdir(outputParent)
   const original = join(root, 'VID_20000101_000000_00_002.insv')
   const preview = join(root, 'LRV_20000101_000000_01_002.lrv')
-  await writeFile(original, camera(false, periods, extraRecords, originalRate), { mode: 0o400 })
-  await writeFile(preview, camera(true, periods, extraRecords, previewRate), { mode: 0o400 })
+  await writeFile(original, camera(false, periods, extraRecords, originalRate, rates.cameraInfo), { mode: 0o400 })
+  await writeFile(preview, camera(true, periods, extraRecords, previewRate, rates.cameraInfo), { mode: 0o400 })
   const [scale, delta, interval] = originalRate
   const lastKeyframeMs = Math.round((interval * delta * 1e6) / scale) / 1000
   return { original, preview, outputParent, firstKeyframeMs: 0, lastKeyframeMs }
