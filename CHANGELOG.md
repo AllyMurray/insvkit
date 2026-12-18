@@ -1,5 +1,11 @@
 # insvkit
 
+## 0.4.0
+
+### Minor Changes
+
+- baf286f: Track trimming and verification with an optional typed `onProgress` callback on `trimPair()` and `verifyTrim()`. Follow bytes written, packets checked, frames decoded and keyframe seeks across both files. Writing events include throughput and estimated remaining time when available.
+
 ## 0.3.0
 
 ### Minor Changes
