@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { fixture } from './fixture.mjs'
-import { readMetadata, readTelemetry, trimPair } from './subject.mjs'
+import { readMetadata, readRecord, readTelemetry, trimPair } from './subject.mjs'
 
 const device = 2_000_000
 const utc = Date.UTC(2000, 0, 1) + 250
@@ -152,4 +152,24 @@ test('malformed fields and sample records fail closed, cancellation is preserved
   await assert.rejects(readTelemetry(original, { startMs: -1 }), { code: 'INVALID_RANGE' })
   await assert.rejects(readTelemetry(original, { streams: ['unknown'] }), { code: 'INVALID_ARGUMENT' })
   await assert.rejects(readTelemetry(original, { signal: AbortSignal.abort() }), /abort/i)
+})
+
+test('large IMU records support bounded time ranges without expanding readRecord', async t => {
+  const record = Buffer.alloc(20 * (16_384 * 52 + 1))
+  imu(100).copy(record, 20 * (16_384 - 1))
+  imu(101).copy(record, 20 * 16_384)
+  imu(102).copy(record, record.length - 20)
+  const { original } = await fixture(t, 2, [[3, record]], { cameraInfo })
+  await assert.rejects(readRecord(original, 3), /Metadata read budget exceeded/)
+  const result = await readTelemetry(original, { startMs: 100, endMs: 103 })
+  assert.deepEqual(result.imu.map(s => s.timeMs), [100, 101, 102])
+})
+
+test('rounding at the final frame does not invalidate a telemetry range', async t => {
+  const { original } = await fixture(t, 2, [[4, exposure(2001)]], { cameraInfo })
+  const { durationMs } = await readMetadata(original)
+  const endMs = durationMs + 2 ** -42
+  assert.ok(endMs > durationMs)
+  assert.equal((await readTelemetry(original, { endMs })).exposure.length, 1)
+  await assert.rejects(readTelemetry(original, { endMs: durationMs + 0.001 }), { code: 'INVALID_RANGE' })
 })

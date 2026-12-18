@@ -155,7 +155,9 @@ console.log(samples.imu?.length, samples.exposure?.length)
 
 Sample `timeMs` is relative to the current input. The optional interval includes `startMs` and excludes `endMs`. Trim offsets are applied before filtering. The default interval spans the video. A stream is `null` when absent, unrequested or missing required timing or scaling information. An empty array means a readable stream had no samples in the interval. Availability flags describe record presence, which alone cannot guarantee usable samples.
 
-This reader supports indexed X5 camera information, motion, exposure and GPS records (IDs 1, 3, 4 and 7). GPS requires the precise first-frame UTC anchor to agree with the segment clock within one second. Motion uses the device clock without drift correction. Malformed records reject the read. Each stream must fit the existing 16 MiB record read budget. A time window limits returned samples. Pass `signal` for cancellation.
+This reader supports indexed X5 camera information, motion, exposure and GPS records (IDs 1, 3, 4 and 7). GPS requires the precise first-frame UTC anchor to agree with the segment clock within one second. Motion uses the device clock without drift correction. Malformed records reject the read.
+
+`readTelemetry()` scans each requested stream in batches and supports up to 2,000,000 samples per stream in the source record. A trim can retain the source segment's full record. Use a time window to limit how many samples the result holds in memory. Reading a full 30-minute motion stream can take several hundred MiB. Pass `signal` for cancellation. The raw `readRecord()` API retains its 16 MiB read budget.
 
 The format is reverse engineered. The [X5 format notes](https://github.com/Schabo/orbis-reframe/blob/main/docs/formats/insta360-x5.md) and [telemetry-parser record definitions](https://github.com/AdrianEddy/telemetry-parser/blob/master/src/insta360/record.rs) informed the field layouts. GPS decoding has been tested with synthetic records. Motion and exposure have also been checked on X5 footage.
 

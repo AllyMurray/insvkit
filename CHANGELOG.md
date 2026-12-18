@@ -6,6 +6,8 @@
 
 - 6469c21: Add `readMetadata()` for selected X5 settings and `readTelemetry()` for embedded motion, exposure and opt-in GPS. Time windows use the current clip's local clock, including after repeat trims. Missing or unanchored streams return `null`.
 
+- Read long X5 telemetry records in batches and handle rounding at the final video frame. The raw metadata read limit stays unchanged.
+
 ## 0.8.0
 
 ### Minor Changes

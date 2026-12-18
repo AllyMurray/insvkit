@@ -22,7 +22,7 @@ test('ordinary pushes and the first public build do not publish', () => {
   assert.equal(releaseMode({ version, previous: { version }, pending: true }), 'prepare')
 })
 
-test('only a version increase stages a release and manual runs are read-only', () => {
+test('version increases stage a release and manual runs are read-only', () => {
   const previous = { version: '0.9.3' }
   for (const version of ['0.9.4', '0.10.0']) {
     assert.equal(releaseMode({ version, previous }), 'stage')
@@ -34,6 +34,22 @@ test('only a version increase stages a release and manual runs are read-only', (
   assert.throws(() => releaseMode({ version, requested: '0.1.1' }))
   assert.throws(() => releaseMode({ version, requested: version, pending: true }))
   assert.throws(() => releaseMode({ version: '1.0.0', requested: '1.0.0' }))
+})
+
+test('restaging requires an explicit marker for the unchanged version and no pending changesets', () => {
+  const version = '0.9.0'
+  const previous = { version }
+  const pushMessage = 'Fix telemetry\n\n[restage insvkit@0.9.0]\n[stage-only]'
+  const options = { version, previous, pushMessage }
+  assert.equal(releaseMode(options), 'stage')
+  assert.equal(releaseMode({ ...options, requested: version }), 'verify')
+  for (const message of ['[stage-only]', '[restage insvkit@0.8.0]', 'Example [restage insvkit@0.9.0]']) {
+    assert.equal(releaseMode({ ...options, pushMessage: message }), 'check')
+  }
+  assert.throws(() => releaseMode({ ...options, pending: true }))
+  assert.throws(() => releaseMode({ ...options, previous: undefined }))
+  assert.throws(() => releaseMode({ ...options, previous: { version, private: true } }))
+  assert.throws(() => releaseMode({ ...options, previous: { version: '0.9.1' } }))
 })
 
 const digest = createHash('sha512').update('test archive').digest('base64')

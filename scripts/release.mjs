@@ -14,10 +14,15 @@ export function checkVersion(version) {
   return version
 }
 
-export function releaseMode({ version, previous, pending, requested }) {
+export function releaseMode({ version, previous, pending, requested, pushMessage = '' }) {
   checkVersion(version)
   if (requested !== undefined) {
     assert.equal(requested, version, 'Enter the exact version on main')
+  } else if (pushMessage.split('\n').includes('[restage insvkit@' + version + ']')) {
+    // A rejected, unpublished candidate can be replaced at the same version.
+    // stageArchive still checks the public registry and the tested digest.
+    assert.ok(previous && !previous.private && previous.version === version,
+      'Restaging requires the same version on main')
   } else if (!previous || previous.private || previous.version === version) {
     // This includes the transition from a private prototype to the first public build.
     return pending ? 'prepare' : 'check'
@@ -37,7 +42,10 @@ function plan(version) {
     : undefined
   const pending = readdirSync('.changeset').some(file => file.endsWith('.md') && file !== 'README.md')
   const requested = GITHUB_EVENT_NAME === 'workflow_dispatch' ? REQUESTED_VERSION : undefined
-  const mode = releaseMode({ version, previous, pending, requested })
+  const pushMessage = GITHUB_EVENT_NAME === 'push' && process.env.GITHUB_REF === 'refs/heads/main'
+    ? run('git', ['log', '-1', '--format=%B'])
+    : ''
+  const mode = releaseMode({ version, previous, pending, requested, pushMessage })
   if (mode === 'stage' || mode === 'verify') {
     assert.ok(readFileSync('CHANGELOG.md', 'utf8').split('\n').includes('## ' + version), 'Missing changelog entry')
   }

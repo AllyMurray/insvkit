@@ -12,12 +12,16 @@ export function check(
 export type Read = (offset: number, length: number) => Promise<Buffer>
 
 // Use one handle throughout. Never follow a symlink at the final path component.
-export async function withFile<T>(path: string, run: (read: Read, size: number) => Promise<T>) {
+export async function withFile<T>(
+  path: string,
+  run: (read: Read, size: number) => Promise<T>,
+  budgetBytes = 16 * 1024 * 1024
+) {
   const f = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
   try {
     const before = await f.stat()
     check(before.isFile() && Number.isSafeInteger(before.size), 'Expected a regular file')
-    let remaining = 16 * 1024 * 1024
+    let remaining = budgetBytes
     const read: Read = async (offset, length) => {
       check(
         Number.isSafeInteger(offset) &&

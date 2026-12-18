@@ -1,7 +1,6 @@
 import { setImmediate } from 'node:timers/promises'
-import { readRecord } from './inspect.js'
 import { cameraInfo } from './metadata.js'
-import { check } from './reader.js'
+import { check, directory, withFile } from './reader.js'
 
 export type TelemetryStream = 'imu' | 'exposure' | 'gps'
 export interface TelemetryOptions {
@@ -77,7 +76,11 @@ export async function readTelemetry(path: string, options: TelemetryOptions = {}
     'Unknown telemetry stream', 'INVALID_ARGUMENT')
   const info = await cameraInfo(path)
   const { offsetMs, firstFrameUtcMs, deviceStartUs, metadata } = info
-  const endMs = options.endMs ?? metadata.durationMs
+  // MP4 and frame clocks can report the same endpoint one ULP apart.
+  const requestedEnd = options.endMs ?? metadata.durationMs
+  const endMs = requestedEnd > metadata.durationMs &&
+    requestedEnd - metadata.durationMs <= Number.EPSILON * metadata.durationMs
+    ? metadata.durationMs : requestedEnd
   check(Number.isFinite(startMs) && Number.isFinite(endMs) &&
     startMs >= 0 && startMs < endMs && endMs <= metadata.durationMs,
     'Telemetry range outside video', 'INVALID_RANGE')
@@ -85,19 +88,25 @@ export async function readTelemetry(path: string, options: TelemetryOptions = {}
   if (offsetMs === null) return result
   const inside = (ms: number) => ms >= startMs && ms < endMs
 
-  // The normal record reader applies the metadata read budget. Yield between
-  // large groups so an AbortSignal can interrupt decoding on long recordings.
+  // X5 IMU data can exceed 36 MB per half hour. Leave readRecord at
+  // its normal limit. Cap the sample count and read complete batches.
   async function samples(id: number, width: number, visit: (b: Buffer, p: number) => void) {
     signal?.throwIfAborted()
-    const b = await readRecord(path, id)
-    check(b && b.length > 0 && b.length % width === 0, 'Invalid telemetry record length')
-    for (let p = 0; p < b.length; p += width) {
-      if (p % (width * 16384) === 0) {
+    const maxSamples = 2_000_000
+    const batchBytes = width * 16_384
+    await withFile(path, async (read, size) => {
+      const record = (await directory(read, size)).records.find(r => r.id === id)
+      check(record && record.length > 0 && record.length % width === 0,
+        'Invalid telemetry record length')
+      check(record.length / width <= maxSamples, 'Telemetry sample budget exceeded')
+      for (let pos = 0; pos < record.length; pos += batchBytes) {
         await setImmediate()
         signal?.throwIfAborted()
+        const b = await read(record.offset + pos, Math.min(batchBytes, record.length - pos))
+        signal?.throwIfAborted()
+        for (let p = 0; p < b.length; p += width) visit(b, p)
       }
-      visit(b, p)
-    }
+    }, 16 * 1024 * 1024 + width * maxSamples)
   }
 
   if (streams.includes('imu') && metadata.hasGyro && deviceStartUs !== null &&

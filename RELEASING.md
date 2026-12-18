@@ -26,9 +26,10 @@ The separate `finalize` job polls npm for about ten minutes. It checks the publi
 
 ## Recovery
 
+- To replace a rejected candidate, confirm that npm has removed the pending version and that it was never published. Keep the version unchanged, fix the code, update the changelog and run the tests. Include `[restage insvkit@0.9.0]` on a line of its own in the commit pushed to main, substituting the exact version. Include `[stage-only]` on a separate line to stop at npm approval. Use the new run for subsequent verification.
 - If approval or npm processing takes longer, open the original run and rerun **only the failed finalize job** after the package is public. This repeats the checks without another upload.
 - If staging itself failed, check Staged Packages before retrying. If the upload is already pending, avoid staging it twice. Never reuse a published version for different bytes.
-- An ordinary push with no changeset and no version bump only runs checks. A manual workflow run verifies the current version on main against npm without uploading anything or creating tags.
+- An ordinary push with no changeset, version bump or restaging marker only runs checks. A manual workflow run verifies the current version on main against npm without uploading anything or creating tags.
 
 ## Trusted publisher settings
 
