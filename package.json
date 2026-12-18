@@ -1,6 +1,6 @@
 {
   "name": "insvkit",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Inspect, trim and verify Insta360 X5 recording pairs without re-encoding.",
   "license": "MIT",
   "repository": {
