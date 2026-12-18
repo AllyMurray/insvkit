@@ -48,16 +48,18 @@ export async function readRecord(path: string, id: number) {
 // A mapped cut keeps the complete AAC packets overlapping both endpoints.
 // Their combined padding can extend the movie past the last picture by more
 // than a video frame. Require an exact explanation from both audio clocks.
-function matchesMappedAudio(original: Inspection, preview: Inspection) {
+function matchesMappedAudio(original: Inspection, preview: Inspection, throughEnd = false) {
   if (!original.range) return false
   const v = original.videoTracks[0]
   const start = frameAt(v, original.range.startMs)
-  const packets = audioPacket(v, start + v.frames - 1, 'end') - audioPacket(v, start, 'start')
-  const audioMs = (packets * 1024) / 48
+  const boundary = start + v.frames - (throughEnd ? 0 : 1)
+  const packets = audioPacket(v, boundary, 'end') - audioPacket(v, start, 'start')
   return [original, preview].every((file) => {
     const track = file.videoTracks[0]
+    if (file.audioPackets === null || file.audioPackets > packets) return false
+    const audioMs = (file.audioPackets * 1024) / 48
     const duration = Math.max(audioMs, timeAt(track, track.frames))
-    return file.audioPackets === packets && Math.abs(file.durationMs - duration) <= 0.001
+    return (throughEnd || file.audioPackets === packets) && Math.abs(file.durationMs - duration) <= 0.001
   })
 }
 
@@ -81,11 +83,17 @@ export async function inspectPair(originalPath: string, previewPath: string) {
   const original = main.value
   const preview = proxy.value
   const [first, ...others] = [...original.videoTracks, ...preview.videoTracks]
-  const tolerance = Math.max(first.stepMs, preview.videoTracks[0].stepMs) + 0.01
+  const proxyTrack = preview.videoTracks[0]
+  const tolerance = Math.max(first.stepMs, proxyTrack.stepMs) + 0.01
+  // At the camera's EOF, the final pictures can start at different instants
+  // even though both tracks finish together. Check both complete time maps.
+  const sameEnd = original.range && preview.range &&
+    sameInstant(first, first.frames, proxyTrack, proxyTrack.frames) &&
+    Math.abs(original.range.endMs + first.stepMs - preview.range.endMs - proxyTrack.stepMs) < 0.001
   check(
     original.segmentUtcMs === preview.segmentUtcMs &&
       original.startUtcMs === preview.startUtcMs &&
-      original.range?.endMs === preview.range?.endMs &&
+      (original.range?.endMs === preview.range?.endMs || sameEnd) &&
       original.range?.startMs === preview.range?.startMs &&
       Math.abs(original.durationMs - preview.durationMs) <= tolerance,
     'Original and preview timing does not match',
@@ -98,7 +106,8 @@ export async function inspectPair(originalPath: string, previewPath: string) {
   const durationMs = timeAt(first, first.frames)
   const aligned = Math.abs(original.durationMs - durationMs) <= first.stepMs + 0.01
   check(
-    sharedKeysMs.length && (aligned || matchesMappedAudio(original, preview)),
+    sharedKeysMs.length && (aligned || matchesMappedAudio(original, preview) ||
+      (sameEnd && matchesMappedAudio(original, preview, true))),
     'No usable shared timeline',
     'PAIR_MISMATCH'
   )

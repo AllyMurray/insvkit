@@ -28,6 +28,7 @@ function entries(type: string, values: number[], sizes = false) {
 }
 
 interface Cut {
+  throughEnd: boolean
   mapped: boolean
   origin: number
   frames: number
@@ -170,7 +171,9 @@ async function selectTrack(read: Read, tr: Box, cut: Cut, studio: boolean) {
   const first = video
     ? cut.first
     : audioPacket(cut.video, cut.origin + cut.first, 'start') - firstPacket
-  const stop = video
+  // The two camera files may contain different numbers of final AAC packets.
+  // A segment boundary retains every remaining sample on its own track.
+  const stop = cut.throughEnd ? count : video
     ? cut.last + 1
     : audioPacket(cut.video, cut.origin + cut.last, 'end') - firstPacket
   check(first >= 0 && stop > first && stop <= count, 'Incomplete track coverage')
@@ -188,7 +191,7 @@ async function selectTrack(read: Read, tr: Box, cut: Cut, studio: boolean) {
       const sample = keys.readUInt32BE(i) - 1
       if (sample >= first && sample < stop) sync.push(sample - first + 1)
     }
-    check(sync[0] === 1 && sync.at(-1) === kept, 'Expected shared sync frames')
+    check(sync[0] === 1 && (cut.throughEnd || sync.at(-1) === kept), 'Expected shared sync frames')
   }
   const sizes = await get('stsz')
   const wide = table.some((b) => b.type === 'co64')

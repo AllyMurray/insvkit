@@ -12,7 +12,7 @@ async function stamp(path: string) {
   return [st.dev, st.ino, st.size, st.mtimeNs, st.ctimeNs].join('/')
 }
 
-async function prepare(file: Inspection, firstMs: number, lastMs: number) {
+async function prepare(file: Inspection, firstMs: number, lastMs: number, throughEnd: boolean) {
   const video = file.videoTracks[0]
   const mapped = file.range !== null
   const origin = frameAt(video, file.range?.startMs ?? 0)
@@ -25,7 +25,7 @@ async function prepare(file: Inspection, firstMs: number, lastMs: number) {
     'Expected an X5 camera file or a supported trim'
   )
   const first = frameAt(video, firstMs)
-  const last = frameAt(video, lastMs)
+  const last = throughEnd ? frames - 1 : frameAt(video, lastMs)
   const startFrame = origin + first
   const startMs = timeAt(video, startFrame)
   const endMs = timeAt(video, origin + last)
@@ -34,6 +34,7 @@ async function prepare(file: Inspection, firstMs: number, lastMs: number) {
     const base = size - footer.readUInt32LE(32)
     check(base >= 8 && size - base < 512 * 1024 * 1024, 'Invalid trailer length')
     const track = await remux(read, size, base, file.name.preview, {
+      throughEnd,
       mapped,
       origin,
       frames,
@@ -77,18 +78,23 @@ export async function stamps(...paths: string[]) {
 
 export type FilePlan = Awaited<ReturnType<typeof prepare>>
 
-export async function planPair(pair: Pair, from: number, to: number) {
-  checkKeyframes(pair, from, to)
-  const main = await prepare(pair.original, from, to)
-  const proxy = await prepare(pair.preview, from, to)
+export async function planPair(pair: Pair, from: number, to: number, throughEnd = false) {
+  if (throughEnd) {
+    check(!pair.original.range && !pair.preview.range && pair.sharedKeysMs.includes(from) &&
+      from < to && to === pair.durationMs, 'Expected a camera segment ending at EOF', 'INVALID_RANGE')
+  } else checkKeyframes(pair, from, to)
+  const main = await prepare(pair.original, from, to, throughEnd)
+  const proxy = await prepare(pair.preview, from, to, throughEnd)
   const lens = pair.original.videoTracks[0]
   const preview = pair.preview.videoTracks[0]
   check(
-    main.audioPackets === proxy.audioPackets &&
-      sameInstant(lens, main.startFrame, preview, proxy.startFrame) &&
-      sameInstant(lens, main.frames - 1, preview, proxy.frames - 1) &&
+    sameInstant(lens, main.startFrame, preview, proxy.startFrame) &&
+      (throughEnd
+        ? sameInstant(lens, main.frames, preview, proxy.frames)
+        : main.audioPackets === proxy.audioPackets &&
+          sameInstant(lens, main.frames - 1, preview, proxy.frames - 1) &&
+          main.endMs === proxy.endMs) &&
       main.startMs === proxy.startMs &&
-      main.endMs === proxy.endMs &&
       main.studio === proxy.studio,
     'Mismatched sample counts or trim timelines',
     'PAIR_MISMATCH'

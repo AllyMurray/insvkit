@@ -63,6 +63,25 @@ async function scan(directory: string) {
   return groupFiles(paths)
 }
 
+export async function siblings(input: string) {
+  const target = parseName(input)
+  check(!target.preview && !target.suffix, 'Expected a camera INSV', 'INVALID_FILENAME')
+  check((await lstat(input)).isFile(), 'Expected a regular input file')
+  const { groups } = await scan(dirname(input))
+  check(groups.has(key(target)), 'Missing camera segment', 'MISSING_ORIGINAL')
+  const files = []
+  for (const group of groups.values()) {
+    const name = parseName(group.originals[0] ?? group.previews[0])
+    if (name.recording !== target.recording || name.suffix) continue
+    const issue = pairingIssue(group)
+    if (issue) throw new InsvKitError(issue.code, issue.message, group)
+    const index = Number(name.segment)
+    check(Number.isSafeInteger(index), 'Invalid camera sequence', 'INVALID_FILENAME')
+    files.push({ index, original: group.originals[0], preview: group.previews[0] })
+  }
+  return files.sort((a, b) => a.index - b.index)
+}
+
 export function pairingIssue(group: Candidates): RecordingIssue | undefined {
   const { originals, previews } = group
   if (originals.length > 1 || previews.length > 1)

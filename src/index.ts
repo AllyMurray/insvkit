@@ -12,11 +12,14 @@ export {
 } from './inspect.js'
 export {
   discoverRecordings,
-  inspectRecording,
   type DiscoveredRecording,
   type RecordingIssue,
 } from './recordings.js'
-export { trim, trimPair, type AutoTrimRequest, type TrimRequest } from './writer.js'
+export { trimPair, type AutoTrimRequest, type TrimRequest } from './writer.js'
+export {
+  inspectRecording, trim, trimRecording, type Recording, type RecordingSegment,
+  type RecordingTrimRequest, type RecordingTrimResult, type TimelineIssue,
+} from './segments.js'
 export type { VideoTrack } from './movie.js'
 export type { ProgressCallback, ProgressEvent } from './progress.js'
 export {

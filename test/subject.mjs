@@ -2,7 +2,7 @@
 const bun = Boolean(process.versions.bun)
 export const {
   InsvKitError, discoverRecordings, inspectRecording, inspect, inspectPair, parseName,
-  planTrim, readRecord, trim, trimPair, verifyTrim,
+  planTrim, readRecord, trim, trimPair, trimRecording, verifyTrim,
 } = await import(bun ? '../src/index.ts' : 'insvkit')
 export const { groupFiles, pairingIssue } =
   await import(bun ? '../src/recordings.ts' : '../dist/recordings.js')

@@ -96,7 +96,6 @@ function* frames(text: string) {
 
 export async function decodeAndSeek(
   pair: Pair,
-  audioPackets: number,
   ffmpeg = 'ffmpeg',
   signal?: AbortSignal,
   progress?: Progress
@@ -138,7 +137,7 @@ export async function decodeAndSeek(
       }
       if (videoFrames > before) await decoded?.(role, videoFrames - before)
     })
-    check(samples === audioPackets * 1024, 'Incomplete decoded audio')
+    check(file.audioPackets !== null && samples === file.audioPackets * 1024, 'Incomplete decoded audio')
     audioSamples += samples
     for (const track of video) {
       check(track.count === track.frames && track.keys.size === 0, 'Incomplete decoded video')

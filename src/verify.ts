@@ -19,7 +19,7 @@ interface Paths {
 export interface VerifyRequest {
   source: Paths | Pair
   /** A trim result, or paths to a copied pair. Supply the endpoints to check intent. */
-  output: Paths & { firstKeyframeMs?: number; lastKeyframeMs?: number }
+  output: Paths & { firstKeyframeMs?: number; lastKeyframeMs?: number; throughEnd?: boolean }
   mode?: VerificationLevel
   ffmpegPath?: string
   signal?: AbortSignal
@@ -201,7 +201,11 @@ export async function verifyOutput(
       (output.lastKeyframeMs === undefined || to === output.lastKeyframeMs),
     'Missing or unexpected trim range'
   )
-  const { main, proxy, startUtcMs } = await planPair(parent, from, to)
+  const throughEnd = output.throughEnd === true
+  check(!throughEnd || output.lastKeyframeMs === undefined, 'Conflicting end boundaries')
+  const { main, proxy, startUtcMs } = await planPair(
+    parent, from, throughEnd ? parent.durationMs : to, throughEnd
+  )
   check(pair.startUtcMs === startUtcMs, 'Unexpected trim UTC start')
   const hash = level !== 'quick'
   const verified = progress?.counter('verifying', hash ? main.samples.length + proxy.samples.length : 0)
@@ -210,7 +214,7 @@ export async function verifyOutput(
   report.metadataVerified = true
 
   if (level === 'full') {
-    const stats = await decodeAndSeek(pair, main.audioPackets, ffmpegPath, signal, progress)
+    const stats = await decodeAndSeek(pair, ffmpegPath, signal, progress)
     report.videoFramesDecoded = stats.videoFrames
     report.audioSamplesDecoded = stats.audioSamples
     report.seeksVerified = stats.seeks

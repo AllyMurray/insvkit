@@ -77,6 +77,39 @@ for (const item of recordings) {
 
 Each `RecordingIssue` includes the candidate paths and a message. Other segments remain available. A directory read failure rejects the scan. Pass `{ signal }` as the second argument to cancel between pairs. For batch trimming, pass the two paths from a paired result to `trimPair()` to avoid scanning the directory again.
 
+## Trim across camera segments
+
+Use `{ segments: 'all' }` to read a recording from any of its camera originals. The default `inspectRecording(input)` and `trim({ input: path, ... })` still operate on one pair.
+
+```ts
+import { inspectRecording, trim } from 'insvkit'
+
+const recording = await inspectRecording('./input/VID_20000101_000000_00_002.insv', {
+  segments: 'all',
+})
+console.log(recording.durationMs, recording.issues)
+for (const part of recording.segments) {
+  console.log(part.index, part.offsetMs, part.durationMs, part.pair.fps)
+}
+const result = await trim({
+  input: recording,
+  startMs: 570_000,
+  endMs: 720_000,
+  outputParent: './output',
+})
+for (const clip of result.segments) console.log(clip.original, clip.preview)
+```
+
+For a single call, `trimRecording({ input: path, startMs, endMs, outputParent })` performs the same lookup. Supply unedited camera files in one directory with a shared recording timestamp and distinct numeric segment numbers. Keep files from different cameras separate. InsvKit validates every pair, orders the segments by number and computes offsets from each embedded UTC start. It reports missing numbers between files, gaps and overlaps. The files alone cannot reveal missing footage before the first or after the last available segment.
+
+The requested interval includes its start and excludes its end when selecting segments. A request ending exactly at the next segment's start leaves that segment out. Within each selected segment the writer expands outwards to shared keyframes. If there is no later shared keyframe, it keeps every remaining video frame and AAC packet in each file. Such results have `throughEnd: true`, an exclusive local `endMs` and no `lastKeyframeMs`. Pass the full segment result to `verifyTrim`. A clip ending on a non-keyframe may fail the single-pair writer's repeat-trim checks. Test end-of-file clips in Studio before relying on them.
+
+Clock precision can produce small gaps or overlaps. By default, crossing one fails with `TIMELINE_DISCONTINUITY`. Review `recording.issues` before setting `allowDiscontinuities: true`. This preserves the original offsets without filling gaps or removing overlapping footage. Endpoints in gaps and cuts across missing sequence numbers still fail. A changed recording requires fresh inspection.
+
+End-of-file cuts have passed decoding and seeking on an X5 test copy. Importing those cuts into Insta360 Studio remains unverified.
+
+Each output pair has its own local timecode, `requested` range and verification report. The batch appears under one new directory only after all segments pass their checks. Progress restarts per segment. Failed or cancelled jobs can leave a private `.writing-recording-*` directory. No stitching or re-encoding is performed.
+
 ## Inspect a recording
 
 In 0.5.0, **`videos` was renamed to `videoTracks`**. Use `recording.fps` for the recording rate. Use `recording.videoTracks` for individual lens details. An X5 original holds two synchronized lens tracks in one file. Its LRV preview has one video track.
@@ -198,7 +231,7 @@ try {
 
 | Operation | Codes |
 | --- | --- |
-| Selection | `INVALID_ARGUMENT`, `INVALID_FILENAME`, `INVALID_RANGE` |
+| Selection | `INVALID_ARGUMENT`, `INVALID_FILENAME`, `INVALID_RANGE`, `MISSING_SEGMENT`, `TIMELINE_DISCONTINUITY` |
 | Discovery and inspection | `MISSING_ORIGINAL`, `MISSING_PREVIEW`, `DUPLICATE_RECORDING`, `PAIR_MISMATCH`, `UNSUPPORTED_FORMAT`, `IO_ERROR` |
 | Writing | `INPUT_CHANGED`, `UNSAFE_OUTPUT`, `INSUFFICIENT_SPACE`, `WRITE_FAILED` |
 | Verification | `VERIFICATION_FAILED`, `FFMPEG_NOT_FOUND` |
@@ -278,6 +311,8 @@ Call `controller.abort()` to cancel. InsvKit awaits callbacks in order, so keep 
 | --- | --- |
 | `discoverRecordings(directory, options?)` | Inspected pairs and issues for one directory. |
 | `inspectRecording(input)` | An inspected pair located from its INSV path. |
+| `inspectRecording(input, { segments: 'all' })` | Ordered camera segments, UTC offsets, duration and timeline issues. |
+| `trimRecording(request)` | One output pair per intersecting segment, plus timeline issues. |
 | `trim(request)` | The same result as `trimPair` with automatic preview lookup. |
 | `parseName(path)` | Recording and segment identifiers, suffix and preview role. |
 | `inspect(path)` | Track details, clocks, keyframes, mapped range and indexed metadata. |

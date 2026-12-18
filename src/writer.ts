@@ -134,7 +134,7 @@ export async function trim(request: AutoTrimRequest) {
   return writeTrim(request, resolve(request.input))
 }
 
-async function writeTrim(request: Cut, src: string, previewPathOverride?: string) {
+export async function writeTrim(request: Cut, src: string, previewPathOverride?: string, throughEnd = false) {
   const { signal, ffmpegPath, outputParent } = request
   const mode = verificationLevel(request.verification)
   signal?.throwIfAborted()
@@ -154,8 +154,10 @@ async function writeTrim(request: Cut, src: string, previewPathOverride?: string
   const before = await stamps(src, lrv)
   const pair = await inspectPair(src, lrv)
   await progress?.step('planning')
-  const { fromMs: from, toMs: to, requested } = planTrim(pair, startMs, endMs, alignment)
-  const { main, proxy, startUtcMs } = await planPair(pair, from, to)
+  const { fromMs: from, toMs: to, requested } = throughEnd
+    ? { fromMs: startMs, toMs: endMs, requested: { startMs, endMs } }
+    : planTrim(pair, startMs, endMs, alignment)
+  const { main, proxy, startUtcMs } = await planPair(pair, from, to, throughEnd)
   const space = await statfs(parent)
   const availableBytes = space.bavail * space.bsize
   const requiredBytes = main.size + proxy.size + 8 * 1024 * 1024
@@ -171,7 +173,7 @@ async function writeTrim(request: Cut, src: string, previewPathOverride?: string
   const staged = await stamps(original, preview)
   const verification = await verifyOutput({
     source: { original: src, preview: lrv },
-    output: { original, preview, firstKeyframeMs: from, lastKeyframeMs: to },
+    output: { original, preview, firstKeyframeMs: from, lastKeyframeMs: throughEnd ? undefined : to, throughEnd },
     mode,
     signal,
     ffmpegPath,
@@ -196,6 +198,7 @@ async function writeTrim(request: Cut, src: string, previewPathOverride?: string
     lensFrames: main.frames,
     previewFrames: proxy.frames,
     audioPackets: main.audioPackets,
+    previewAudioPackets: proxy.audioPackets,
     totalBytes: main.size + proxy.size,
   }
 }
