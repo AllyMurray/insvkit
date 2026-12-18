@@ -1,5 +1,11 @@
 # insvkit
 
+## 0.9.0
+
+### Minor Changes
+
+- 6469c21: Add `readMetadata()` for selected X5 settings and `readTelemetry()` for embedded motion, exposure and opt-in GPS. Time windows use the current clip's local clock, including after repeat trims. Missing or unanchored streams return `null`.
+
 ## 0.8.0
 
 ### Minor Changes
