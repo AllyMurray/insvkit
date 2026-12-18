@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { open, readFile, readdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { inspect, inspectPair, trimPair, verifyTrim } from './subject.mjs'
+import { inspect, inspectPair, planTrim, trimPair, verifyTrim } from './subject.mjs'
 import { fixture } from './fixture.mjs'
 
 async function flip(path, position) {
@@ -195,6 +195,75 @@ async function identical(a, b) {
     assert.doesNotMatch(a[key], /-trim-trim/)
   }
 }
+
+test('time trims match the preview and the explicit keyframe output byte for byte', async (t) => {
+  const { original, preview, outputParent } = await fixture(t, 6)
+  const source = { original, preview, outputParent }
+  const before = [await readFile(original), await readFile(preview)]
+  const pair = await inspectPair(original, preview)
+  for (const [alignment, startMs, endMs, first, last] of [
+    [undefined, 1500, 3400, 1, 4],
+    ['expand', 1001.001, 1001.002, 1, 2],
+    ['contract', 1500, 3400, 2, 3],
+    ['nearest', 1500, 3400, 1, 3],
+    ['exact', 0, 5005, 0, 5],
+  ]) {
+    const plan = planTrim(pair, startMs, endMs, alignment)
+    const clip = await trimPair({ ...source, startMs, endMs, alignment })
+    assert.deepEqual(clip.requested, { startMs, endMs })
+    assert.equal(clip.firstKeyframeMs, plan.fromMs)
+    assert.equal(clip.lastKeyframeMs, plan.toMs)
+    assert.equal(clip.startUtcMs, plan.utcStartMs)
+    assert.equal(clip.verification.level, 'standard')
+    assert.equal(clip.verification.status, 'passed')
+    const explicit = await cut(source, outputParent, first, last)
+    assert.deepEqual(explicit.requested, { startMs: first * 1001, endMs: last * 1001 })
+    await identical(clip, explicit)
+    assert.equal((await verifyTrim({ source, output: clip })).status, 'passed')
+  }
+  assert.deepEqual([await readFile(original), await readFile(preview)], before)
+})
+
+test('time ranges refer to the current trim and preserve the recording clock', async (t) => {
+  const source = await fixture(t, 12)
+  const { outputParent } = source
+  const { original, preview } = await cut(source, outputParent, 2, 10)
+  const child = await trimPair({
+    original, preview, outputParent, startMs: 1010, endMs: 4100, verification: 'quick',
+  })
+  assert.equal(child.verification.level, 'quick')
+  assert.equal(child.firstKeyframeMs, 1001)
+  assert.equal(child.lastKeyframeMs, 5005)
+  assert.deepEqual((await inspect(child.original)).range, { startMs: 3003, endMs: 7007 })
+  await identical(child, await cut(source, outputParent, 3, 7))
+})
+
+test('ambiguous, incomplete and unrepresentable ranges never stage files', async (t) => {
+  const { original, preview, outputParent } = await fixture(t, 4)
+  const source = { original, preview, outputParent, verification: 'none' }
+  const times = { startMs: 0, endMs: 1001 }
+  const keys = { firstKeyframeMs: 0, lastKeyframeMs: 1001 }
+  for (const range of [
+    {}, { startMs: 0 }, { endMs: 1001 }, { firstKeyframeMs: 0 }, { lastKeyframeMs: 1001 },
+    { ...times, ...keys }, { ...times, firstKeyframeMs: 0 }, { ...keys, endMs: 1001 },
+    { startMs: 0, lastKeyframeMs: 1001 }, { ...keys, alignment: 'expand' },
+  ]) {
+    await assert.rejects(trimPair({ ...source, ...range }), /either startMs/)
+  }
+  for (const alignment of ['unknown', false, null]) {
+    await assert.rejects(trimPair({ ...source, ...times, alignment }), /Invalid alignment/)
+  }
+  for (const [startMs, endMs, alignment] of [
+    [-1, 1001], [0, 0], [100, 50], [0, 5000], [NaN, 1001], [0, Infinity], ['0', 1001],
+    [0, 3003.001], [0, 4004], [1, 900, 'contract'], [1, 100, 'nearest'], [0, 999, 'exact'],
+  ]) {
+    await assert.rejects(
+      trimPair({ ...source, startMs, endMs, alignment }),
+      /outside video|shared keyframe/
+    )
+  }
+  assert.deepEqual(await readdir(outputParent), [])
+})
 
 test('nested cuts equal direct cuts even across fractional AAC boundaries', async (t) => {
   const src = await fixture(t, 14)

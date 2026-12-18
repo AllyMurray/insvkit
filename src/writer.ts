@@ -1,23 +1,61 @@
 import { constants } from 'node:fs'
 import { mkdtemp, open, realpath, rename, statfs, type FileHandle } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
-import { inspectPair } from './inspect.js'
+import { inspectPair, planTrim, type TrimAlignment } from './inspect.js'
 import { check } from './reader.js'
 import { planPair, stamps, type FilePlan } from './plan.js'
 import { verifyTrim, verificationLevel, type VerificationLevel } from './verify.js'
 
-export interface TrimRequest {
+interface TrimOptions {
   original: string
   preview: string
   outputParent: string
-  /** Input-local time of the first included sync frame in milliseconds. */
-  firstKeyframeMs: number
-  /** Input-local time of the last included sync frame in milliseconds. */
-  lastKeyframeMs: number
   /** Defaults to standard. The full check also needs FFmpeg. */
   verification?: VerificationLevel
   ffmpegPath?: string
   signal?: AbortSignal
+}
+
+interface TimeRange {
+  /** Requested start in milliseconds from the start of this input. */
+  startMs: number
+  /** Requested end in milliseconds from the start of this input. */
+  endMs: number
+  /** Defaults to expand, which covers both requested times or rejects. */
+  alignment?: TrimAlignment
+  firstKeyframeMs?: never
+  lastKeyframeMs?: never
+}
+
+interface KeyframeRange {
+  /** Input-local time of the first included sync frame in milliseconds. */
+  firstKeyframeMs: number
+  /** Input-local time of the last included sync frame in milliseconds. */
+  lastKeyframeMs: number
+  startMs?: never
+  endMs?: never
+  alignment?: never
+}
+
+export type TrimRequest = TrimOptions & (TimeRange | KeyframeRange)
+
+// Check JavaScript callers too, before inspecting or writing files.
+function trimRange({ startMs, endMs, alignment, firstKeyframeMs, lastKeyframeMs }: TrimRequest) {
+  const message =
+    'Supply either startMs and endMs or firstKeyframeMs and lastKeyframeMs. Only times accept alignment'
+  if (firstKeyframeMs !== undefined || lastKeyframeMs !== undefined) {
+    check(
+      firstKeyframeMs !== undefined &&
+        lastKeyframeMs !== undefined &&
+        startMs === undefined &&
+        endMs === undefined &&
+        alignment === undefined,
+      message
+    )
+    return { startMs: firstKeyframeMs, endMs: lastKeyframeMs, alignment: 'exact' as const }
+  }
+  check(startMs !== undefined && endMs !== undefined, message)
+  return { startMs, endMs, alignment }
 }
 
 async function writeAll(out: FileHandle, data: Buffer) {
@@ -65,11 +103,12 @@ async function emitFile(plan: FilePlan, dir: string, signal?: AbortSignal) {
 
 /** Create a new local pair in a new private directory. Never replaces or removes inputs. */
 export async function trimPair(request: TrimRequest) {
-  const { firstKeyframeMs: from, lastKeyframeMs: to, signal } = request
+  const { signal } = request
   const src = resolve(request.original),
     lrv = resolve(request.preview)
   const mode = verificationLevel(request.verification)
   signal?.throwIfAborted()
+  const { startMs, endMs, alignment } = trimRange(request)
   const [parent, sourcePath, previewPath] = await Promise.all(
     [request.outputParent, src, lrv].map((p) => realpath(p))
   )
@@ -78,7 +117,9 @@ export async function trimPair(request: TrimRequest) {
     'Use a separate local output folder'
   )
   const before = await stamps(src, lrv)
-  const { main, proxy, startUtcMs } = await planPair(await inspectPair(src, lrv), from, to)
+  const pair = await inspectPair(src, lrv)
+  const { fromMs: from, toMs: to, requested } = planTrim(pair, startMs, endMs, alignment)
+  const { main, proxy, startUtcMs } = await planPair(pair, from, to)
   const space = await statfs(parent)
   check(
     space.bavail * space.bsize >= main.size + proxy.size + 8 * 1024 * 1024,
@@ -109,6 +150,7 @@ export async function trimPair(request: TrimRequest) {
     directory: published,
     original: join(published, main.name),
     preview: join(published, proxy.name),
+    requested,
     firstKeyframeMs: from,
     lastKeyframeMs: to,
     startUtcMs,

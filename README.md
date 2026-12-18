@@ -29,42 +29,74 @@ bun run test:node
 
 Run `bun run test:package` to build, install and test a local tarball. See [Releasing](https://github.com/AllyMurray/insvkit/blob/main/RELEASING.md) for the publication process. The examples use fictitious filenames.
 
-## Trim a matched pair
+## Trim by time
 
-Use a camera original and preview from the same directory, or a supported trim pair. Create a separate output directory first. This example keeps the interval between the first two common keyframes.
+Use a camera original and preview from the same directory, or a supported trim pair. Create a separate output directory first. This example keeps the footage from 10 to 60 seconds in the current input.
 
 ```ts
-import { inspectPair, trimPair } from 'insvkit'
+import { trimPair } from 'insvkit'
 
 const source = {
   original: './input/VID_20000101_000000_00_001.insv',
   preview: './input/LRV_20000101_000000_01_001.lrv',
 }
 
-const pair = await inspectPair(source.original, source.preview)
-const [firstKeyframeMs, lastKeyframeMs] = pair.sharedKeysMs
-if (lastKeyframeMs === undefined) throw new Error('Need two shared keyframes')
-
 const clip = await trimPair({
   ...source,
   outputParent: './output',
-  firstKeyframeMs,
-  lastKeyframeMs,
-  verification: 'standard',
+  startMs: 10_000,
+  endMs: 60_000,
 })
 
+console.log(clip.requested, clip.firstKeyframeMs, clip.lastKeyframeMs)
 console.log(clip.original, clip.preview, clip.verification)
 ```
 
-**Both endpoints are inclusive** and measured in milliseconds from the beginning of the input clip. Choose two distinct, increasing values from `sharedKeysMs`. Adjacent intervals sharing an endpoint copy that frame twice. Frames after the last common keyframe cannot be selected as the end of a trim. AAC packets that overlap the interval are copied whole. Audio and video start at zero in the new container and their durations can differ slightly.
+All times are milliseconds from the beginning of the current input. InsvKit selects keyframes shared by both lenses and the preview. `clip.requested` records the times you supplied. `firstKeyframeMs` and `lastKeyframeMs` report the actual first and last video frames included.
+
+**Both selected frames are included.** Adjacent intervals sharing an endpoint copy that frame twice. AAC packets overlapping the interval are copied whole. Audio and video start at zero in the new container and their durations can differ slightly.
 
 Each call creates new files under a unique `x5-*/clip` folder. The writer opens inputs read-only, checks free space, flushes the outputs and runs the selected checks before publishing the directory. Pass `signal` to cancel. A rejected or interrupted job can leave a hidden `.writing-*` folder. Only use output paths returned by a successful call.
 
 **Privacy warning.** A trim can retain location data and thumbnails from outside the cut. [Review the pair before sharing it](#before-sharing-a-trim).
 
+## Preview or control the cut
+
+Use `planTrim()` to preview the same video boundaries without writing files. With shared keyframes every 1,001 ms starting at zero, the example above selects 9,009 ms through 60,060 ms.
+
+```ts
+import { inspectPair, planTrim } from 'insvkit'
+
+const pair = await inspectPair(source.original, source.preview)
+const plan = planTrim(pair, 10_000, 60_000)
+console.log(plan.requested, plan.fromMs, plan.toMs, plan.utcStartMs)
+```
+
+Pass an optional `alignment` to `trimPair()` or use the fourth argument of `planTrim(pair, startMs, endMs, alignment)`.
+
+| Alignment | Selected keyframes |
+| --- | --- |
+| `expand` (default) | Start at or before the requested start and end at or after the requested end. Reject if either boundary is unavailable. |
+| `contract` | Start at or after the requested start and end at or before the requested end. |
+| `nearest` | Choose the closest keyframe for each endpoint. Ties round outwards. |
+| `exact` | Require both times to be shared keyframes. |
+
+Every mode requires `0 <= startMs < endMs <= pair.durationMs` and two distinct, increasing shared keyframes after alignment. The default rejects an end past the final shared keyframe, even when more frames follow it. `contract` and `nearest` can omit requested footage. Planning checks the video boundaries only. The writer also checks the file layout and free space.
+
+For a timeline editor, pick two entries from `pair.sharedKeysMs` or use a reviewed plan. Explicit keyframes always use exact alignment. Supply one complete range format per call.
+
+```ts
+const reviewed = await trimPair({
+  ...source,
+  outputParent: './output',
+  firstKeyframeMs: plan.fromMs,
+  lastKeyframeMs: plan.toMs,
+})
+```
+
 ## Trim an existing clip
 
-Pass the previous INSV and LRV paths to `inspectPair` and `trimPair`. The original camera files are optional. Always select keyframes from the **current input**. For example, given a clip with at least three shared keyframes, this removes its first keyframe interval.
+Pass the previous INSV and LRV paths to `trimPair`. The original camera files are optional. Both time ranges and explicit keyframes refer to the **current input**. For example, given a clip with at least three shared keyframes, this removes its first keyframe interval.
 
 ```ts
 const parent = { original: clip.original, preview: clip.preview }
@@ -117,8 +149,8 @@ For a relocated pair, use `output: { ...clip, original: newInsv, preview: newLrv
 | `inspect(path)` | Track details, clocks, keyframes, mapped range and indexed metadata. |
 | `inspectPair(original, preview)` | Timing and naming checks, both inspections, shared keyframes and segment-local video duration. |
 | `readRecord(path, id)` | Raw metadata bytes or `null` if absent. The metadata read budget is 16 MiB per call. |
-| `planTrim(pair, startMs, endMs)` | A video-only proposal rounded out to shared boundaries. The end is **exclusive** and can equal the video duration. Choose an inclusive keyframe explicitly before writing. |
-| `trimPair(request)` | New paths, selected range, UTC start, byte and sample counts, and verification report. |
+| `planTrim(pair, startMs, endMs, alignment?)` | Requested times, inclusive shared keyframes (`fromMs`, `toMs`) and UTC start when known. |
+| `trimPair(request)` | New paths, requested times, selected keyframes, UTC start, byte and sample counts, and verification report. |
 | `verifyTrim(request)` | A read-only check against the original pair. Returns a verification report. |
 
 The reader uses the embedded video clock for each segment and applies the mapped source offset when available. If an edit is detected and its offset is unknown, `startUtcMs` is `null`. Matching clocks and filenames cannot prove that two files show the same scene.

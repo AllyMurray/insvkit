@@ -1,7 +1,7 @@
 import { lstat } from 'node:fs/promises'
 import { basename } from 'node:path'
 import { check, withFile } from './reader.js'
-import type { Inspection, Pair } from './inspect.js'
+import { checkKeyframes, type Inspection, type Pair } from './inspect.js'
 import { remux } from './remux.js'
 import { cameraTrailer, trailerSuffix } from './trailer.js'
 
@@ -76,10 +76,7 @@ export async function stamps(...paths: string[]) {
 export type FilePlan = Awaited<ReturnType<typeof prepare>>
 
 export async function planPair(pair: Pair, from: number, to: number) {
-  check(
-    from < to && pair.sharedKeysMs.includes(from) && pair.sharedKeysMs.includes(to),
-    'Both endpoints must be distinct shared keyframes in ascending order'
-  )
+  checkKeyframes(pair, from, to)
   const main = await prepare(pair.original, from, to)
   const proxy = await prepare(pair.preview, from, to)
   check(

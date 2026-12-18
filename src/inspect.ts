@@ -92,8 +92,23 @@ export async function inspectPair(originalPath: string, previewPath: string) {
 }
 export type Pair = Awaited<ReturnType<typeof inspectPair>>
 
-/** A conservative video-only plan in local milliseconds. The end is exclusive. No files are written. */
-export function planTrim(pair: Pair, startMs: number, endMs: number) {
+export type TrimAlignment = 'expand' | 'contract' | 'nearest' | 'exact'
+
+export function checkKeyframes(pair: Pair, from: number, to: number) {
+  check(
+    from < to && pair.sharedKeysMs.includes(from) && pair.sharedKeysMs.includes(to),
+    'Both endpoints must be distinct shared keyframes in ascending order'
+  )
+}
+
+/** Preview the first and last included shared keyframes in input-local milliseconds. */
+export function planTrim(
+  pair: Pair,
+  startMs: number,
+  endMs: number,
+  alignment: TrimAlignment = 'expand'
+) {
+  if (alignment === 'exact') checkKeyframes(pair, startMs, endMs)
   check(
     Number.isFinite(startMs) &&
       Number.isFinite(endMs) &&
@@ -102,9 +117,34 @@ export function planTrim(pair: Pair, startMs: number, endMs: number) {
       endMs <= pair.durationMs,
     'Range outside video'
   )
-  const fromMs = pair.sharedKeysMs.findLast((t) => t <= startMs)
-  check(fromMs !== undefined, 'No shared keyframe at or before start')
-  const toMs = pair.sharedKeysMs.find((t) => t >= endMs) ?? pair.durationMs
+  function boundary(ms: number, edge: 'start' | 'end') {
+    if (alignment === 'exact') return ms
+    const before = pair.sharedKeysMs.findLast((t) => t <= ms)
+    const after = pair.sharedKeysMs.find((t) => t >= ms)
+    const outward = edge === 'start' ? before : after
+    const inward = edge === 'start' ? after : before
+    switch (alignment) {
+      case 'expand':
+        return outward
+      case 'contract':
+        return inward
+      case 'nearest': {
+        if (before === undefined || after === undefined) return before ?? after
+        // Keyframes are indexed to the microsecond. Sum integer ticks so
+        // subtracting fractional millisecond timestamps cannot break a tie.
+        const midpoint = (Math.round(before * 1000) + Math.round(after * 1000)) / 2000
+        if (ms === midpoint) return outward
+        return ms < midpoint ? before : after
+      }
+      default:
+        throw new Error('Invalid alignment. Choose expand, contract, nearest or exact')
+    }
+  }
+  const fromMs = boundary(startMs, 'start')
+  const toMs = boundary(endMs, 'end')
+  check(fromMs !== undefined, 'No shared keyframe for the requested start')
+  check(toMs !== undefined, 'No shared keyframe for the requested end')
+  check(fromMs < toMs, 'Trim requires two distinct shared keyframes in ascending order')
   return {
     requested: { startMs, endMs },
     fromMs,

@@ -19,12 +19,15 @@ test('file roles and segment IDs stay distinct', async () => {
 })
 test('plans round out to shared frames and retain unknown UTC', () => {
   const pair = { durationMs: 6400, sharedKeysMs: [0, 2002, 4004, 6006], startUtcMs: null }
-  assert.deepEqual(planTrim(pair, 2100, 6200), {
-    requested: { startMs: 2100, endMs: 6200 },
+  assert.deepEqual(planTrim(pair, 2100, 5900), {
+    requested: { startMs: 2100, endMs: 5900 },
     fromMs: 2002,
-    toMs: 6400,
+    toMs: 6006,
     utcStartMs: null,
   })
+  for (const end of [6006.001, 6200, 6400]) {
+    assert.throws(() => planTrim(pair, 2100, end), /shared keyframe.*end/)
+  }
   assert.equal(planTrim({ ...pair, startUtcMs: 1000 }, 2002, 4004).utcStartMs, 3002)
   assert.equal(planTrim(pair, 1000, 4004).toMs, 4004)
   for (const [a, b] of [
@@ -36,6 +39,38 @@ test('plans round out to shared frames and retain unknown UTC', () => {
     [0, Infinity],
   ])
     assert.throws(() => planTrim(pair, a, b), /outside/)
+})
+test('alignment uses the actual shared timeline, including gaps and fractional keyframes', () => {
+  const pair = { durationMs: 8000, sharedKeysMs: [100, 1100.5, 3100.5, 7200], startUtcMs: 10000 }
+  const bounds = (...args) => {
+    const { fromMs, toMs } = planTrim(pair, ...args)
+    return [fromMs, toMs]
+  }
+  assert.deepEqual(bounds(150, 4400), [100, 7200])
+  assert.deepEqual(bounds(150, 4400, 'contract'), [1100.5, 3100.5])
+  assert.deepEqual(bounds(150, 4400, 'nearest'), [100, 3100.5])
+  assert.deepEqual(bounds(600.25, 2100.5, 'nearest'), [100, 3100.5])
+  assert.deepEqual(bounds(0, 8000, 'nearest'), [100, 7200])
+  assert.deepEqual(bounds(0, 8000, 'contract'), [100, 7200])
+  for (const mode of ['expand', 'contract', 'nearest', 'exact']) {
+    assert.deepEqual(bounds(1100.5, 3100.5, mode), [1100.5, 3100.5])
+  }
+  assert.throws(() => bounds(0, 3100.5), /shared keyframe.*start/)
+  assert.throws(() => bounds(100, 3100, 'exact'), /shared keyframes/)
+  assert.throws(() => bounds(1100, 3100.5, 'exact'), /shared keyframes/)
+  assert.throws(() => bounds(101, 300, 'contract'), /distinct/)
+  assert.throws(() => bounds(101, 300, 'nearest'), /distinct/)
+})
+test('nearest rounds fractional midpoint ties outwards on both edges', () => {
+  const pair = {
+    durationMs: 500,
+    sharedKeysMs: [0, 66.733, 133.467, 200.2, 266.933, 333.667, 400.4],
+    startUtcMs: null,
+  }
+  assert.equal(planTrim(pair, 0, 100.1, 'nearest').toMs, 133.467)
+  assert.equal(planTrim(pair, 0, 100.0999, 'nearest').toMs, 66.733)
+  assert.equal(planTrim(pair, 300.3, 400.4, 'nearest').fromMs, 266.933)
+  assert.equal(planTrim(pair, 300.3001, 400.4, 'nearest').fromMs, 333.667)
 })
 test('linear maps require every intermediate frame to agree', async () => {
   const bytes = Buffer.alloc(104)

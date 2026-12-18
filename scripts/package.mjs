@@ -35,7 +35,33 @@ try {
     assert.equal(kit.parseName('VID_20000101_000000_00_001.insv').segment, '001')
   `)
   for (const runtime of ['node', 'bun']) execFileSync(runtime, ['smoke.mjs'], consumer)
-  console.log('Checked package contents and imports in Node and Bun.')
+  writeFileSync(join(dir, 'consumer.ts'), `
+    import { planTrim, trimPair, verifyTrim, type Pair, type TrimAlignment, type TrimRequest } from 'insvkit'
+    declare const pair: Pair
+    declare const alignment: TrimAlignment
+    const paths = { original: 'video.insv', preview: 'preview.lrv', outputParent: 'clips' }
+    const times = { ...paths, startMs: 100, endMs: 900 } satisfies TrimRequest
+    const plan = planTrim(pair, times.startMs, times.endMs, alignment)
+    const keys = { ...paths, firstKeyframeMs: plan.fromMs, lastKeyframeMs: plan.toMs }
+    await trimPair(keys)
+    await trimPair(times)
+    const output = await trimPair({ ...times, alignment })
+    await verifyTrim({ source: paths, output })
+    const delta: number = output.requested.startMs - output.firstKeyframeMs
+    // @ts-expect-error The two range formats are mutually exclusive even when spread.
+    await trimPair({ ...times, ...keys })
+    // @ts-expect-error Each range needs two endpoints.
+    await trimPair({ ...paths, startMs: 100 })
+    // @ts-expect-error An explicit keyframe request cannot be rounded.
+    await trimPair({ ...keys, alignment: 'expand' })
+    // @ts-expect-error Unknown alignments are invalid.
+    await trimPair({ ...times, alignment: 'round' })
+  `)
+  execFileSync(process.execPath, [
+    resolve('node_modules/typescript/bin/tsc'), '--noEmit', '--strict', '--module', 'NodeNext',
+    '--typeRoots', resolve('node_modules/@types'), '--types', 'node', 'consumer.ts',
+  ], consumer)
+  console.log('Checked package contents, imports in Node and Bun, and TypeScript declarations.')
 } finally {
   rmSync(dir, { recursive: true, force: true })
 }

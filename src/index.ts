@@ -7,6 +7,7 @@ export {
   type Inspection,
   type Pair,
   type RecordInfo,
+  type TrimAlignment,
 } from './inspect.js'
 export { trimPair, type TrimRequest } from './writer.js'
 export {
