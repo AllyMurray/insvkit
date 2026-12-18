@@ -6,6 +6,7 @@ import { check } from './reader.js'
 import { inspectPair, type Inspection, type Pair } from './inspect.js'
 import { planPair, stamps, type FilePlan } from './plan.js'
 import { decodeAndSeek } from './decode.js'
+import { createProgress, type Counter, type Progress, type ProgressCallback } from './progress.js'
 
 export type VerificationLevel = 'none' | 'quick' | 'standard' | 'full'
 interface Paths {
@@ -20,6 +21,8 @@ export interface VerifyRequest {
   mode?: VerificationLevel
   ffmpegPath?: string
   signal?: AbortSignal
+  /** Receive phase changes and throttled progress across both files. */
+  onProgress?: ProgressCallback
 }
 
 export interface VerificationReport {
@@ -83,8 +86,11 @@ async function verifyFile(
   plan: FilePlan,
   file: Inspection,
   packets: boolean,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  verified?: Counter
 ) {
+  const role = file.name.preview ? 'preview' : 'original'
+  await verified?.(role, 0)
   const label = file.name.preview ? 'LRV' : 'INSV'
   check(
     file.size === plan.size &&
@@ -126,6 +132,7 @@ async function verifyFile(
         const actual = await to(pos, sample.length)
         check(actual.equals(expected), label + ' SHA-256 mismatch at packet ' + (i + 1))
         pos += sample.length
+        if (verified) await verified(role, 1)
       }
       check(pos === plan.movieSize - plan.moov.length, label + ' incomplete media coverage')
       return plan.samples.length
@@ -139,6 +146,15 @@ async function verifyFile(
 
 /** Reopen the files and validate a trim made by this writer. Reject on any failure. */
 export async function verifyTrim(request: VerifyRequest): Promise<VerificationReport> {
+  return verifyOutput(request, createProgress(request.onProgress, request.signal), true)
+}
+
+/** A trim has already reported the input inspection and planning steps. */
+export async function verifyOutput(
+  request: VerifyRequest,
+  progress: Progress,
+  standalone = false
+): Promise<VerificationReport> {
   const start = performance.now()
   const { source, output, signal, ffmpegPath } = request
   const level = verificationLevel(request.mode)
@@ -160,9 +176,11 @@ export async function verifyTrim(request: VerifyRequest): Promise<VerificationRe
   const original = resolve(output.original),
     preview = resolve(output.preview)
   const paths = [src, lrv, original, preview]
+  if (standalone) await progress?.step('inspecting')
   const before = await stamps(...paths)
   const pair = await inspectPair(original, preview)
   const parent = await inspectPair(src, lrv)
+  if (standalone) await progress?.step('planning')
   const range = pair.original.range
   check(range, 'Missing trim range')
   // Maps use original camera time. The public API uses the current input's
@@ -178,17 +196,16 @@ export async function verifyTrim(request: VerifyRequest): Promise<VerificationRe
   const { main, proxy, startUtcMs } = await planPair(parent, from, to)
   check(pair.startUtcMs === startUtcMs, 'Unexpected trim UTC start')
   const hash = level !== 'quick'
-  report.packetsVerified += await verifyFile(main, pair.original, hash, signal)
-  report.packetsVerified += await verifyFile(proxy, pair.preview, hash, signal)
+  const verified = progress?.counter('verifying', hash ? main.samples.length + proxy.samples.length : 0)
+  report.packetsVerified += await verifyFile(main, pair.original, hash, signal, verified)
+  report.packetsVerified += await verifyFile(proxy, pair.preview, hash, signal, verified)
   report.metadataVerified = true
 
   if (level === 'full') {
-    for (const file of [pair.original, pair.preview]) {
-      const stats = await decodeAndSeek(file, main.audioPackets, ffmpegPath, signal)
-      report.videoFramesDecoded += stats.videoFrames
-      report.audioSamplesDecoded += stats.audioSamples
-      report.seeksVerified += stats.seeks
-    }
+    const stats = await decodeAndSeek(pair, main.audioPackets, ffmpegPath, signal, progress)
+    report.videoFramesDecoded = stats.videoFrames
+    report.audioSamplesDecoded = stats.audioSamples
+    report.seeksVerified = stats.seeks
   }
   check((await stamps(...paths)) === before, 'A file changed during verification')
   signal?.throwIfAborted()

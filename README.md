@@ -135,6 +135,47 @@ console.log(report.status, report.packetsVerified, report.seeksVerified)
 
 For a relocated pair, use `output: { ...clip, original: newInsv, preview: newLrv }`. Keeping the expected endpoints checks that you have the intended interval. If you only provide paths, the verifier uses the range stored in the clip. The verifier expects this writer's layout. Other tools and earlier prototypes can encode equivalent footage differently.
 
+## Progress and cancellation
+
+Pass the same optional `onProgress` callback to `trimPair()` or `verifyTrim()`. It receives a typed `ProgressEvent` with the current `phase`, the active `file` (`'original'`, `'preview'` or `null`), `elapsedMs` since the call began and the current phase's `percent`.
+
+```ts
+import type { ProgressCallback } from 'insvkit'
+
+const controller = new AbortController()
+const onProgress: ProgressCallback = (event) => {
+  const percent = event.percent === null ? '' : event.percent.toFixed(1) + '%'
+  console.log(event.phase, event.file ?? '', percent)
+  if (event.phase === 'writing') {
+    console.log(event.bytesProcessed, event.bytesTotal, event.estimatedRemainingMs)
+  }
+}
+
+const result = await trimPair({
+  ...source,
+  outputParent: './output',
+  startMs: 10_000,
+  endMs: 60_000,
+  signal: controller.signal,
+  onProgress,
+})
+```
+
+Counts cover both files and reset when the phase changes. Use an indeterminate indicator when `percent` is `null`. A phase can reach 100% while other checks are still pending. Await the returned promise before using a clip.
+
+| Phase | Progress fields |
+| --- | --- |
+| `inspecting`, `planning` | `percent` and `file` are `null`. |
+| `writing` | `bytesProcessed`, `bytesTotal`, average `bytesPerSecond` and `estimatedRemainingMs` for writing. Rate and estimate are `null` until measurable. |
+| `verifying` | `packetsProcessed` and `packetsTotal` count packet hash comparisons. Quick checks report zero packets and `percent: null`. |
+| `decoding` | `framesProcessed` and `framesTotal` count video frames across all tracks during full verification. |
+| `seeking` | `seeksProcessed` and `seeksTotal` count keyframe checks during full verification. |
+| `finalizing` | The trim is about to run its last safety checks and publish the directory. `percent` and `file` are `null`. |
+
+Standalone verification skips writing and finalizing. Mode `none` skips verification events entirely. InsvKit reports progress at most once per 100 ms during a phase, with immediate updates at phase and file changes and on reaching a total.
+
+Call `controller.abort()` to cancel. InsvKit awaits callbacks in order, so keep them short. A thrown error or rejected callback rejects the operation. A cancelled or failed trim can leave private temporary files as described above.
+
 ## Before sharing a trim
 
 1. **Verify the files you plan to send.** Keep both source files. Run `verifyTrim` on the final copy with `standard` or `full` and the expected endpoints. Check that `report.status` is `'passed'` and `report.level` matches your choice.

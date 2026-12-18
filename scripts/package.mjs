@@ -8,7 +8,7 @@ import { join, resolve } from 'node:path'
 const pkg = JSON.parse(readFileSync('package.json', 'utf8'))
 const dir = mkdtempSync(join(tmpdir(), 'insvkit-consumer-'))
 const archive = process.argv[2] ? resolve(process.argv[2]) : join(dir, 'package.tgz')
-const modules = ['decode', 'index', 'inspect', 'movie', 'plan', 'reader', 'remux', 'trailer', 'verify', 'writer']
+const modules = ['decode', 'index', 'inspect', 'movie', 'plan', 'progress', 'reader', 'remux', 'trailer', 'verify', 'writer']
 const expected = [
   'package/package.json',
   'package/README.md',
@@ -37,6 +37,7 @@ try {
   for (const runtime of ['node', 'bun']) execFileSync(runtime, ['smoke.mjs'], consumer)
   writeFileSync(join(dir, 'consumer.ts'), `
     import { planTrim, trimPair, verifyTrim, type Pair, type TrimAlignment, type TrimRequest } from 'insvkit'
+    import type { ProgressCallback, ProgressEvent } from 'insvkit'
     declare const pair: Pair
     declare const alignment: TrimAlignment
     const paths = { original: 'video.insv', preview: 'preview.lrv', outputParent: 'clips' }
@@ -45,8 +46,20 @@ try {
     const keys = { ...paths, firstKeyframeMs: plan.fromMs, lastKeyframeMs: plan.toMs }
     await trimPair(keys)
     await trimPair(times)
-    const output = await trimPair({ ...times, alignment })
-    await verifyTrim({ source: paths, output })
+    const onProgress: ProgressCallback = (event: ProgressEvent) => {
+      const percent: number | null = event.percent
+      if (event.phase === 'writing') {
+        const bytes: number = event.bytesProcessed
+        const eta: number | null = event.estimatedRemainingMs
+        // @ts-expect-error Only verification events expose packet counts.
+        event.packetsTotal
+      }
+      if (event.phase === 'verifying') event.packetsProcessed
+      if (event.phase === 'decoding') event.framesProcessed
+      if (event.phase === 'seeking') event.seeksProcessed
+    }
+    const output = await trimPair({ ...times, alignment, onProgress })
+    await verifyTrim({ source: paths, output, onProgress })
     const delta: number = output.requested.startMs - output.firstKeyframeMs
     // @ts-expect-error The two range formats are mutually exclusive even when spread.
     await trimPair({ ...times, ...keys })

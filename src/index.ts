@@ -10,6 +10,7 @@ export {
   type TrimAlignment,
 } from './inspect.js'
 export { trimPair, type TrimRequest } from './writer.js'
+export type { ProgressCallback, ProgressEvent } from './progress.js'
 export {
   verifyTrim,
   type VerificationLevel,
