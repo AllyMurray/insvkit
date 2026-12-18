@@ -1,7 +1,7 @@
 // Bun runs the TypeScript source directly. Node tests the public compiled entry.
 const bun = Boolean(process.versions.bun)
 export const {
-  discoverRecordings, inspectRecording, inspect, inspectPair, parseName,
+  InsvKitError, discoverRecordings, inspectRecording, inspect, inspectPair, parseName,
   planTrim, readRecord, trim, trimPair, verifyTrim,
 } = await import(bun ? '../src/index.ts' : 'insvkit')
 export const { groupFiles, pairingIssue } =

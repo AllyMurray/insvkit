@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { check } from './reader.js'
+import { checkVerification as check, InsvKitError } from './errors.js'
 import { frameAt } from './timing.js'
 import type { Pair } from './inspect.js'
 import type { Progress } from './progress.js'
@@ -77,9 +77,8 @@ async function decode(
     signal?.throwIfAborted()
     // A failed spawn can also close stdout prematurely on Bun.
     if (failure?.code === 'ENOENT')
-      throw new Error('Full verification requires FFmpeg on PATH or an explicit ffmpegPath', {
-        cause: failure,
-      })
+      throw new InsvKitError('FFMPEG_NOT_FOUND',
+        'Full verification requires FFmpeg on PATH or an explicit ffmpegPath', {}, { cause: failure })
     throw error
   } finally {
     if (child.exitCode === null && child.signalCode === null && child.pid) child.kill('SIGKILL')

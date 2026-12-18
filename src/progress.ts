@@ -52,7 +52,7 @@ export function createProgress(
   now = () => performance.now()
 ) {
   if (callback === undefined) return
-  check(typeof callback === 'function', 'onProgress must be a function')
+  check(typeof callback === 'function', 'onProgress must be a function', 'INVALID_ARGUMENT')
   const start = now()
   const send = async (event: ProgressEvent) => {
     signal?.throwIfAborted()

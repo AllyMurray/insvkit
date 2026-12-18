@@ -10,6 +10,10 @@ Use a patch for compatible fixes and a minor for features or API changes. Explai
 
 ## Approve on npm
 
+For a batch, include `[stage-only]` in each version bump merge commit message. The initial run ends after staging so another version can be queued. The default release flow is unchanged without this marker.
+
+Approve staged versions in ascending order. To finalize each GitHub release automatically, rerun that version's original workflow **after** the version is public as `latest` and before approving the next one. The staging step checks the public digest and skips uploading an already published version. On reruns the finalize job checks the public download and creates the matching tag and release. Never rerun the upload while approval is pending.
+
 Open **Staged Packages** on [npm](https://www.npmjs.com/). Check the package name, version, source and files. The staging job summary includes the SHA-512 integrity of the tested archive. To check a downloaded archive, compare the value after `sha512-` with the output of this command.
 
 ```sh

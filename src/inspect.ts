@@ -1,16 +1,18 @@
 import { basename, dirname, resolve } from 'node:path'
 import { check, directory, timeMap, withFile } from './reader.js'
 import { movie } from './movie.js'
+import { InsvKitError, previewFailure } from './errors.js'
 import { audioPacket, frameAt, sameInstant, timeAt } from './timing.js'
 export type { RecordInfo } from './reader.js'
 
 export function parseName(path: string) {
   const m = /^(VID|LRV)_(\d{8}_\d{6})_(00|01)_(\d+)(-trim|\.cut)?\.(insv|lrv)$/i.exec(basename(path))
-  check(m, 'Unsupported X5 filename')
+  check(m, 'Unsupported X5 filename', 'INVALID_FILENAME')
   const preview = m[1].toUpperCase() === 'LRV'
   check(
     preview === (m[3] === '01') && preview === (m[6].toLowerCase() === 'lrv'),
-    'Invalid X5 file role'
+    'Invalid X5 file role',
+    'INVALID_FILENAME'
   )
   return { preview, recording: m[2], segment: m[4], suffix: m[5]?.toLowerCase() ?? '' }
 }
@@ -36,7 +38,7 @@ export type Inspection = Awaited<ReturnType<typeof inspect>>
 
 /** Read a single indexed metadata payload. Never interpret arbitrary record IDs as file offsets. */
 export async function readRecord(path: string, id: number) {
-  check(Number.isInteger(id) && id > 0 && id <= 255, 'Invalid record ID')
+  check(Number.isInteger(id) && id > 0 && id <= 255, 'Invalid record ID', 'INVALID_ARGUMENT')
   return withFile(path, async (read, size) => {
     const record = (await directory(read, size)).records.find((r) => r.id === id)
     return record ? read(record.offset, record.length) : null
@@ -69,12 +71,13 @@ export async function inspectPair(originalPath: string, previewPath: string) {
       a.recording === b.recording &&
       a.segment === b.segment &&
       a.suffix === b.suffix,
-    'Original and preview names do not match'
+    'Original and preview names do not match',
+    'PAIR_MISMATCH'
   )
   // Close both file handles before a directory scan moves on from a corrupt pair.
   const [main, proxy] = await Promise.allSettled([inspect(originalPath), inspect(previewPath)])
   if (main.status === 'rejected') throw main.reason
-  if (proxy.status === 'rejected') throw proxy.reason
+  if (proxy.status === 'rejected') previewFailure(proxy.reason)
   const original = main.value
   const preview = proxy.value
   const [first, ...others] = [...original.videoTracks, ...preview.videoTracks]
@@ -85,7 +88,8 @@ export async function inspectPair(originalPath: string, previewPath: string) {
       original.range?.endMs === preview.range?.endMs &&
       original.range?.startMs === preview.range?.startMs &&
       Math.abs(original.durationMs - preview.durationMs) <= tolerance,
-    'Original and preview timing does not match'
+    'Original and preview timing does not match',
+    'PAIR_MISMATCH'
   )
   const sets = others.map((v) => new Set(v.keysMs))
   const sharedKeysMs = first.keysMs.filter((t) =>
@@ -95,7 +99,8 @@ export async function inspectPair(originalPath: string, previewPath: string) {
   const aligned = Math.abs(original.durationMs - durationMs) <= first.stepMs + 0.01
   check(
     sharedKeysMs.length && (aligned || matchesMappedAudio(original, preview)),
-    'No usable shared timeline'
+    'No usable shared timeline',
+    'PAIR_MISMATCH'
   )
   return {
     original,
@@ -113,7 +118,8 @@ export type TrimAlignment = 'expand' | 'contract' | 'nearest' | 'exact'
 export function checkKeyframes(pair: Pair, from: number, to: number) {
   check(
     from < to && pair.sharedKeysMs.includes(from) && pair.sharedKeysMs.includes(to),
-    'Both endpoints must be distinct shared keyframes in ascending order'
+    'Both endpoints must be distinct shared keyframes in ascending order',
+    'INVALID_RANGE'
   )
 }
 
@@ -131,7 +137,8 @@ export function planTrim(
       startMs >= 0 &&
       startMs < endMs &&
       endMs <= pair.durationMs,
-    'Range outside video'
+    'Range outside video',
+    'INVALID_RANGE'
   )
   function boundary(ms: number, edge: 'start' | 'end') {
     if (alignment === 'exact') return ms
@@ -153,14 +160,14 @@ export function planTrim(
         return ms < midpoint ? before : after
       }
       default:
-        throw new Error('Invalid alignment. Choose expand, contract, nearest or exact')
+        throw new InsvKitError('INVALID_ARGUMENT', 'Invalid alignment. Choose expand, contract, nearest or exact')
     }
   }
   const fromMs = boundary(startMs, 'start')
   const toMs = boundary(endMs, 'end')
-  check(fromMs !== undefined, 'No shared keyframe for the requested start')
-  check(toMs !== undefined, 'No shared keyframe for the requested end')
-  check(fromMs < toMs, 'Trim requires two distinct shared keyframes in ascending order')
+  check(fromMs !== undefined, 'No shared keyframe for the requested start', 'INVALID_RANGE')
+  check(toMs !== undefined, 'No shared keyframe for the requested end', 'INVALID_RANGE')
+  check(fromMs < toMs, 'Trim requires two distinct shared keyframes in ascending order', 'INVALID_RANGE')
   return {
     requested: { startMs, endMs },
     fromMs,

@@ -1,8 +1,13 @@
 import { constants } from 'node:fs'
 import { open } from 'node:fs/promises'
+import { InsvKitError, type InsvKitErrorCode } from './errors.js'
 
-export function check(ok: unknown, message: string): asserts ok {
-  if (!ok) throw new Error(message)
+export function check(
+  ok: unknown,
+  message: string,
+  code: InsvKitErrorCode = 'UNSUPPORTED_FORMAT'
+): asserts ok {
+  if (!ok) throw new InsvKitError(code, message)
 }
 export type Read = (offset: number, length: number) => Promise<Buffer>
 
@@ -32,11 +37,16 @@ export async function withFile<T>(path: string, run: (read: Read, size: number) 
       }
       return bytes
     }
-    const result = await run(read, before.size)
+    const result = await run(read, before.size).catch((cause) => {
+      if (cause instanceof RangeError)
+        throw new InsvKitError('UNSUPPORTED_FORMAT', cause.message, {}, { cause })
+      throw cause
+    })
     const after = await f.stat()
     check(
       before.size === after.size && before.ctimeMs === after.ctimeMs,
-      'File changed during inspection'
+      'File changed during inspection',
+      'INPUT_CHANGED'
     )
     return result
   } finally {

@@ -1,3 +1,4 @@
+export { InsvKitError, type InsvKitErrorCode, type InsvKitErrorDetails } from './errors.js'
 export {
   inspect,
   inspectPair,

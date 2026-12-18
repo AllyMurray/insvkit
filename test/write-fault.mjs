@@ -43,10 +43,12 @@ async function simulate(fault, request) {
     syncBuiltinESMExports()
   }
 
-  const { trimPair } = await import('./subject.mjs')
+  const { trimPair, InsvKitError } = await import('./subject.mjs')
   const expected = {
-    'no-space': /Insufficient free space/,
-    'disk-full': { code: 'ENOSPC' },
+    'no-space': error => error instanceof InsvKitError && error.code === 'INSUFFICIENT_SPACE'
+      && error.details.availableBytes === 0 && error.details.requiredBytes > 8 * 1024 * 1024,
+    'disk-full': error => error instanceof InsvKitError && error.code === 'INSUFFICIENT_SPACE'
+      && error.cause.code === 'ENOSPC',
     abort: { name: 'AbortError' },
   }
   const job = trimPair({ ...request, signal: controller.signal })

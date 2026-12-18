@@ -179,6 +179,32 @@ The returned keyframe times are relative to the input. To verify this cut, call 
 
 Each cut replaces the previous edit records and retains the camera metadata. AAC packet selection uses the original recording clock to avoid accumulating rounding errors. Verification compares against the supplied input. It cannot detect damage already present in that input without a separate reference.
 
+## Error handling
+
+Catch `InsvKitError` and branch on its stable `code`. Discovery issues also carry a code. Preserve unknown exceptions, including native filesystem read errors, abort reasons and callback failures.
+
+```ts
+import { InsvKitError, trim } from 'insvkit'
+
+try {
+  await trim({ input, outputParent, startMs: 0, endMs: 5000 })
+} catch (error) {
+  if (!(error instanceof InsvKitError)) throw error
+  if (error.code === 'MISSING_PREVIEW') console.warn('Locate the matching LRV')
+  else if (error.code === 'INSUFFICIENT_SPACE') console.warn(error.details)
+  else throw error
+}
+```
+
+| Operation | Codes |
+| --- | --- |
+| Selection | `INVALID_ARGUMENT`, `INVALID_FILENAME`, `INVALID_RANGE` |
+| Discovery and inspection | `MISSING_ORIGINAL`, `MISSING_PREVIEW`, `DUPLICATE_RECORDING`, `PAIR_MISMATCH`, `UNSUPPORTED_FORMAT`, `IO_ERROR` |
+| Writing | `INPUT_CHANGED`, `UNSAFE_OUTPUT`, `INSUFFICIENT_SPACE`, `WRITE_FAILED` |
+| Verification | `VERIFICATION_FAILED`, `FFMPEG_NOT_FOUND` |
+
+A failed space check includes `details.requiredBytes` (including the safety margin) and `details.availableBytes`. A disk filling up during a write can lack these counts. The original system error is available as `cause` when wrapped. In 0.7.0 a missing explicit preview and a full disk during writing use `MISSING_PREVIEW` and `INSUFFICIENT_SPACE`, respectively. Check `cause` for the previous native codes.
+
 ## Verification
 
 | Level | Checks |

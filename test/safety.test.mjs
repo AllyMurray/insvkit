@@ -69,7 +69,7 @@ test('missing, mismatched and corrupt previews fail before staging even without 
     preview: join(dir, basename(source.preview)),
   }
   await copyFile(source.original, mixed.original)
-  await reject(mixed, { code: 'ENOENT' })
+  await reject(mixed, e => e.code === 'MISSING_PREVIEW' && e.cause.code === 'ENOENT')
   const preview = source.preview.replace('_002.lrv', '_003.lrv')
   await copyFile(source.preview, preview)
   await reject({ preview }, /names do not match/)

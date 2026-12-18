@@ -8,7 +8,7 @@ import { join, resolve } from 'node:path'
 const pkg = JSON.parse(readFileSync('package.json', 'utf8'))
 const dir = mkdtempSync(join(tmpdir(), 'insvkit-consumer-'))
 const archive = process.argv[2] ? resolve(process.argv[2]) : join(dir, 'package.tgz')
-const modules = ['decode', 'index', 'inspect', 'movie', 'plan', 'progress', 'reader', 'recordings', 'remux', 'timing', 'trailer', 'verify', 'writer']
+const modules = ['decode', 'errors', 'index', 'inspect', 'movie', 'plan', 'progress', 'reader', 'recordings', 'remux', 'timing', 'trailer', 'verify', 'writer']
 const expected = [
   'package/package.json',
   'package/README.md',
@@ -34,11 +34,18 @@ try {
     }
     assert.equal(kit.parseName('VID_20000101_000000_00_001.insv').segment, '001')
     assert.deepEqual(await kit.discoverRecordings('.'), [])
+    assert.throws(() => kit.parseName('bad'), e => e instanceof kit.InsvKitError && e.code === 'INVALID_FILENAME')
   `)
   for (const runtime of ['node', 'bun']) execFileSync(runtime, ['smoke.mjs'], consumer)
   writeFileSync(join(dir, 'consumer.ts'), `
     import { planTrim, trimPair, verifyTrim, type Pair, type TrimAlignment, type TrimRequest } from 'insvkit'
     import type { ProgressCallback, ProgressEvent, VideoTrack } from 'insvkit'
+    import { InsvKitError, type InsvKitErrorCode } from 'insvkit'
+    declare const failure: unknown
+    if (failure instanceof InsvKitError) {
+      const code: InsvKitErrorCode = failure.code
+      const needed: number | undefined = failure.details.requiredBytes
+    }
     import { discoverRecordings, inspectRecording, trim, type AutoTrimRequest, type DiscoveredRecording, type RecordingIssue, type TrimResult } from 'insvkit'
     const entries: DiscoveredRecording[] = await discoverRecordings('./media')
     for (const item of entries) {

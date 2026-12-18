@@ -114,7 +114,9 @@ async function stage(version, archive) {
     '## Awaiting npm approval for insvkit@' + version,
     '',
     'Review the archive in the Staged Packages tab on npm and approve it with 2FA.',
-    'If verification times out, rerun only the finalize job after approval.',
+    process.env.STAGE_ONLY === 'true'
+      ? 'Staged only. After approval, rerun this workflow for the original commit while this version is latest.'
+      : 'If verification times out, rerun only the finalize job after approval.',
     '',
     'Integrity `sha512-' + digest + '`',
     '',

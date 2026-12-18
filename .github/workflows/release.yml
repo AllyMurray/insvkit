@@ -131,12 +131,15 @@ jobs:
       - name: Stage the tested archive for npm approval
         env:
           EXPECTED_SHA512: ${{ needs.check.outputs.sha512 }}
+          STAGE_ONLY: ${{ contains(github.event.head_commit.message, '[stage-only]') }}
         run: |
           npm install --global npm@11.21.3
           node scripts/release.mjs stage "$RUNNER_TEMP/candidate/package.tgz"
 
   finalize:
     needs: [check, stage]
+    # A batch can queue several versions without holding the main concurrency group.
+    if: success() && (!contains(github.event.head_commit.message, '[stage-only]') || github.run_attempt > 1)
     runs-on: ubuntu-latest
     permissions:
       contents: write

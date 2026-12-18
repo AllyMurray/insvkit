@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto'
 import { constants } from 'node:fs'
 import { open, type FileHandle } from 'node:fs/promises'
 import { resolve } from 'node:path'
-import { check } from './reader.js'
+import { check as validate } from './reader.js'
+import { checkVerification as check, InsvKitError } from './errors.js'
 import { inspectPair, type Inspection, type Pair } from './inspect.js'
 import { planPair, stamps, type FilePlan } from './plan.js'
 import { decodeAndSeek } from './decode.js'
@@ -38,9 +39,10 @@ export interface VerificationReport {
 }
 
 export function verificationLevel(value: unknown = 'standard'): VerificationLevel {
-  check(
+  validate(
     value === 'none' || value === 'quick' || value === 'standard' || value === 'full',
-    'Invalid verification level. Choose none, quick, standard or full'
+    'Invalid verification level. Choose none, quick, standard or full',
+    'INVALID_ARGUMENT'
   )
   return value
 }
@@ -179,7 +181,11 @@ export async function verifyOutput(
   const paths = [src, lrv, original, preview]
   if (standalone) await progress?.step('inspecting')
   const before = await stamps(...paths)
-  const pair = await inspectPair(original, preview)
+  const pair = await inspectPair(original, preview).catch((cause) => {
+    if (cause instanceof InsvKitError)
+      throw new InsvKitError('VERIFICATION_FAILED', cause.message, {}, { cause })
+    throw cause
+  })
   const parent = await inspectPair(src, lrv)
   if (standalone) await progress?.step('planning')
   const range = pair.original.range

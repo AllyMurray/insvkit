@@ -90,7 +90,8 @@ export async function planPair(pair: Pair, from: number, to: number) {
       main.startMs === proxy.startMs &&
       main.endMs === proxy.endMs &&
       main.studio === proxy.studio,
-    'Mismatched sample counts or trim timelines'
+    'Mismatched sample counts or trim timelines',
+    'PAIR_MISMATCH'
   )
   return { main, proxy, startUtcMs: pair.original.segmentUtcMs + main.startMs }
 }

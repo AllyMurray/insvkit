@@ -2,6 +2,7 @@ import { lstat, readdir } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { inspectPair, parseName, type Pair } from './inspect.js'
 import { check } from './reader.js'
+import { InsvKitError, type InsvKitErrorCode } from './errors.js'
 
 interface Candidates {
   originals: string[]
@@ -9,6 +10,7 @@ interface Candidates {
 }
 
 export interface RecordingIssue extends Candidates {
+  code: InsvKitErrorCode
   status: 'missing-preview' | 'orphan-preview' | 'duplicate' | 'invalid'
   message: string
 }
@@ -36,6 +38,7 @@ export function groupFiles(paths: string[]) {
       const preview = /\.lrv$/i.test(path)
       invalid.push({
         status: 'invalid',
+        code: 'INVALID_FILENAME',
         message: message(error),
         originals: preview ? [] : [path],
         previews: preview ? [path] : [],
@@ -63,23 +66,23 @@ async function scan(directory: string) {
 export function pairingIssue(group: Candidates): RecordingIssue | undefined {
   const { originals, previews } = group
   if (originals.length > 1 || previews.length > 1)
-    return { ...group, status: 'duplicate', message: 'Multiple files match the same recording role' }
+    return { ...group, status: 'duplicate', code: 'DUPLICATE_RECORDING', message: 'Multiple files match the same recording role' }
   if (!originals.length)
-    return { ...group, status: 'orphan-preview', message: 'Missing INSV original' }
+    return { ...group, status: 'orphan-preview', code: 'MISSING_ORIGINAL', message: 'Missing INSV original' }
   if (!previews.length)
-    return { ...group, status: 'missing-preview', message: 'Missing LRV preview' }
+    return { ...group, status: 'missing-preview', code: 'MISSING_PREVIEW', message: 'Missing LRV preview' }
 }
 
 /** Resolve only the names. Each caller validates the pair before using it. */
 export async function findPreview(original: string) {
   const name = parseName(original)
-  check(!name.preview, 'Expected an INSV original')
+  check(!name.preview, 'Expected an INSV original', 'INVALID_FILENAME')
   check((await lstat(original)).isFile(), 'Expected a regular input file')
   const { groups } = await scan(dirname(original))
   const group = groups.get(key(name))
-  check(group, 'Original not found in recording directory')
+  check(group, 'Original not found in recording directory', 'MISSING_ORIGINAL')
   const issue = pairingIssue(group)
-  if (issue) throw new Error(issue.message)
+  if (issue) throw new InsvKitError(issue.code, issue.message, group)
   return group.previews[0]
 }
 
@@ -111,7 +114,8 @@ export async function discoverRecordings(
       const pair = await inspectPair(group.originals[0], group.previews[0])
       results.push({ status: 'paired', ...pair })
     } catch (error) {
-      results.push({ ...group, status: 'invalid', message: message(error) })
+      const code = error instanceof InsvKitError ? error.code : 'IO_ERROR'
+      results.push({ ...group, status: 'invalid', code, message: message(error) })
     }
   }
   signal?.throwIfAborted()
