@@ -5,7 +5,35 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { checkVersion, releaseMode, stageArchive, verifyPublication } from '../scripts/release.mjs'
+import { checkVersion, releaseMode, shouldDeployDocs, stageArchive, validateCi, verifyPublication } from '../scripts/release.mjs'
+
+test('main deploys docs changes and releases, while manual verification stays read-only', () => {
+  assert.equal(shouldDeployDocs('check', ['README.md', 'src/index.ts']), false)
+  assert.equal(shouldDeployDocs('check', ['docs-site/src/content/docs/index.mdx']), true)
+  assert.equal(shouldDeployDocs('check', ['.github/workflows/deploy-docs.yml']), true)
+  assert.equal(shouldDeployDocs('prepare', []), true)
+  assert.equal(shouldDeployDocs('stage', []), true)
+  assert.equal(shouldDeployDocs('verify', ['docs-site/package.json']), false)
+})
+
+test('release waits for successful push CI including both Node builds and docs on the same SHA', async () => {
+  const sha = 'a'.repeat(40)
+  const ci = { id: 12, head_sha: sha, head_branch: 'main', event: 'push', status: 'completed', conclusion: 'success' }
+  const jobs = ['validate (22.x)', 'validate (24.x)', 'docs'].map(name => ({ ...ci, name }))
+  let waits = 0
+  const sleep = async () => { waits++ }
+  const api = path => path.endsWith('/12/jobs') ? { jobs } : {
+    workflow_runs: [waits ? ci : { ...ci, event: 'pull_request' }],
+  }
+  await validateCi(sha, api, sleep)
+  assert.equal(waits, 1)
+  jobs[2].head_sha = 'b'.repeat(40)
+  await assert.rejects(validateCi(sha, api, sleep), /docs/)
+  ci.conclusion = 'failure'
+  await assert.rejects(validateCi(sha, api, sleep), /CI failed/)
+  ci.head_branch = 'feature'
+  await assert.rejects(validateCi(sha, api, sleep), /Timed out/)
+})
 
 test('only plain zero-major versions can be packed and published', () => {
   for (const version of ['0.1.0', '0.1.9', '0.10.1']) assert.equal(checkVersion(version), version)

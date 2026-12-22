@@ -1,4 +1,4 @@
-# Only package sources, test programs and project configuration belong in Git.
+# Only project sources, documentation and configuration belong in Git.
 *
 !/.gitignore
 !/README.md
@@ -6,11 +6,29 @@
 !/CHANGELOG.md
 !/package.json
 !/bun.lock
+!/.bun-version
+!/bunfig.toml
 !/tsconfig.json
 !/src/
 !/src/*.ts
 !/test/
 !/test/*.mjs
+
+# Documentation sources only
+!/docs-site/
+!/docs-site/astro.config.mjs
+!/docs-site/bun.lock
+!/docs-site/bunfig.toml
+!/docs-site/package.json
+!/docs-site/tsconfig.json
+!/docs-site/public/
+!/docs-site/public/favicon.svg
+!/docs-site/src/
+!/docs-site/src/**/
+!/docs-site/src/content.config.ts
+!/docs-site/src/content/docs/**/*.mdx
+!/docs-site/src/styles/*.css
+!/docs-site/src/components/*.astro
 
 # Keep local credentials, captures and generated outputs private.
 .env*
@@ -29,14 +47,13 @@ dist/
 coverage/
 .writing-*/
 
-# Release automation
+# CI and release automation
 !/.changeset/
 !/.changeset/config.json
 !/.changeset/*.md
 !/.github/
 !/.github/workflows/
-!/.github/workflows/release.yml
+!/.github/workflows/*.yml
 !/scripts/
-!/scripts/package.mjs
-!/scripts/release.mjs
+!/scripts/*.mjs
 !/RELEASING.md

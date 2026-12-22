@@ -6,7 +6,13 @@ Use a patch for compatible fixes and a minor for features or API changes. Explai
 
 1. Run `bun run changeset` with your change. Select patch or minor for `insvkit`. Commit the Markdown file with the code. Keep personal paths, media and private metadata out of the description.
 2. On main, the [Release workflow](https://github.com/AllyMurray/insvkit/actions/workflows/release.yml) tests the proposed version and pushes a release branch. Open the pull request from the link in the run summary. Review the version, changelog and CI before merging.
-3. Merging the version bump with all changesets consumed triggers staging. The workflow tests the source, compiled library and installed tarball, saves the tested archive and submits that archive using `npm stage publish` with provenance. The staging job cannot create GitHub releases.
+3. Merging the version bump with all changesets consumed triggers staging. The workflow tests the source, compiled library and installed tarball. It waits for the Node 22, Node 24 and documentation jobs in [CI](https://github.com/AllyMurray/insvkit/actions/workflows/ci.yml) to pass on that exact main commit. It saves the tested archive for 90 days and submits it using `npm stage publish` with provenance. The staging job cannot create GitHub releases.
+
+## Documentation and dependency checks
+
+Pull requests build the Starlight site, typecheck its examples and compare both lockfiles with the base commit for new or worsened advisories. The dependency graph workflow generates SPDX inventories for both projects and submits them only from main. Full audits run daily, on main and before releases and Pages deployments.
+
+Changes to `docs-site/` or the Pages workflow deploy after successful CI and release checks on main. Documentation alone needs no changeset. Preparing a release branch uses the triggering main commit for Pages. A staged version refreshes Pages after npm verification and GitHub release creation. Rerunning finalization uses current main for Pages to avoid rolling back later documentation. To rebuild the site independently, run [Deploy Docs](https://github.com/AllyMurray/insvkit/actions/workflows/deploy-docs.yml) on main.
 
 ## Approve on npm
 
@@ -29,10 +35,10 @@ The separate `finalize` job polls npm for about ten minutes. It checks the publi
 - To replace a rejected candidate, confirm that npm has removed the pending version and that it was never published. Keep the version unchanged, fix the code, update the changelog and run the tests. Include `[restage insvkit@0.9.0]` on a line of its own in the commit pushed to main, substituting the exact version. Include `[stage-only]` on a separate line to stop at npm approval. Use the new run for subsequent verification.
 - If approval or npm processing takes longer, open the original run and rerun **only the failed finalize job** after the package is public. This repeats the checks without another upload.
 - If staging itself failed, check Staged Packages before retrying. If the upload is already pending, avoid staging it twice. Never reuse a published version for different bytes.
-- An ordinary push with no changeset, version bump or restaging marker only runs checks. A manual workflow run verifies the current version on main against npm without uploading anything or creating tags.
+- An ordinary push with no changeset, version bump or restaging marker skips npm staging. A manual Release run compares the archive built from main with the public npm version without uploading anything or creating tags. Changes to packaged files since publication, including the README, will cause that comparison to fail.
 
 ## Trusted publisher settings
 
-Use the GitHub Actions connection for `AllyMurray/insvkit` and workflow filename `release.yml`. Leave the environment empty and both **Allow npm publish** and **Allow npm dist-tag** unchecked. Only the staging job requests an OIDC token. No npm secret is needed.
+Use the GitHub Actions connection for `AllyMurray/insvkit` and workflow filename `release.yml`. Leave the environment empty and both **Allow npm publish** and **Allow npm dist-tag** unchecked. The staging job uses OIDC for npm. Pages uses its own deployment job and environment. No npm secret is needed.
 
 Complete the first trusted release within two days of setting up a new connection. See [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/) and [staged publishing](https://docs.npmjs.com/staged-publishing/).

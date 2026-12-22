@@ -1,0 +1,61 @@
+---
+title: Discovery and inspection
+description: Parse filenames, inspect tracks, match a companion preview and distinguish scanned pairs from recording issues.
+---
+
+## parseName
+
+`parseName(path: string)` reads the basename without opening the file. It accepts
+case-insensitive camera roles and extensions, numeric segment strings and optional
+`-trim` or `.cut` suffixes. The writer has stricter [layout requirements](/insvkit/getting-started/introduction/).
+
+```ts
+import { parseName } from 'insvkit'
+
+const file = parseName('LRV_20000101_000000_01_002-trim.lrv')
+// { preview: true, recording: '20000101_000000', segment: '002', suffix: '-trim' }
+console.log(file.recording, file.segment)
+```
+
+The suffix is lowercase or the empty string. The parser preserves segment padding.
+Invalid names or conflicting roles throw `INVALID_FILENAME`.
+
+## inspect
+
+`inspect(path: string) → Promise<Inspection>` reads one INSV or LRV.
+
+| Fields | Meaning |
+| --- | --- |
+| `path`, `name`, `size` | Input path, parsed identity and file size in bytes |
+| `fps`, `durationMs`, `audioPackets` | Encoded rate, container duration and audio packet count when available |
+| `videoTracks` | Two lens tracks in an original, one video track in a preview |
+| `records` | Indexed [RecordInfo](/insvkit/api/metadata/#readrecord) entries |
+| `containerUtcMs`, `segmentUtcMs`, `clockMismatch` | Container and video clocks and whether they differ |
+| `range`, `startUtcMs` | Original segment range for a mapped edit, and UTC start including any known offset |
+
+`range` is null without a supported map. An edit with unknown offset has a null
+`startUtcMs`. Each `VideoTrack` supplies `codec`, `width`, `height`, `frames`, `utcMs`,
+`keysMs`, `stepMs`, `fps`, `timescale` and `frameDuration`. The exact rate is
+`timescale / frameDuration`. The dimensions describe that track alone.
+
+## inspectPair
+
+`inspectPair(original: string, preview: string) → Promise<Pair>` checks filenames,
+roles, directory, clocks, ranges and timing. A `Pair` contains `original` and `preview`
+inspections, `fps` from the original, video `durationMs`, nullable `startUtcMs` and
+the ordered `sharedKeysMs` array. A valid pair can have only one shared key, while a
+single-pair cut needs two.
+
+## inspectRecording
+
+`inspectRecording(input: string) → Promise<Pair>` resolves the original's absolute
+path and looks for exactly one matching preview in its folder. For a complete
+timeline, see the [all-segments overload](/insvkit/api/recordings/#inspectrecording).
+
+## discoverRecordings
+
+`discoverRecordings(directory: string, options?) → Promise<DiscoveredRecording[]>`
+accepts an optional `{ signal: AbortSignal }`. Each entry is a `Pair` with
+`status: 'paired'` or a `RecordingIssue` with `status`, `code`, `message`, `originals`
+and `previews`. The last two fields list candidate paths. See
+[scan statuses](/insvkit/guides/pairing/) and [batch processing](/insvkit/examples/batch/).

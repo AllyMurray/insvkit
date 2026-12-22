@@ -1,0 +1,54 @@
+---
+title: Reading telemetry
+description: Read camera settings, motion, exposure and optional GPS in a clip-local time window while limiting memory use.
+---
+
+Use `readMetadata` to see which records exist. Request a small window of samples
+with `readTelemetry`. Both work on one file at a time.
+
+```ts
+import { readMetadata, readTelemetry } from 'insvkit'
+
+const input = './input/VID_20000101_000000_00_001.insv'
+const camera = await readMetadata(input)
+console.log(camera.cameraModel, camera.nominalFps, camera.fps)
+
+const samples = await readTelemetry(input, {
+  startMs: 0,
+  endMs: Math.min(1000, camera.durationMs),
+})
+console.log(samples.imu?.[0]?.accelerationG, samples.exposure?.[0]?.shutterSeconds)
+```
+
+`nominalFps` is the camera setting. The encoded track's `fps` can differ. A presence
+flag such as `hasGyro` means the file contains a record. It can still lack the timing
+or scale needed to interpret the samples.
+
+## Interpret a result
+
+- `null` means the stream was absent, unrequested or could not be aligned or scaled.
+- `[]` means the stream was readable and had no samples inside the window.
+- Each `timeMs` is relative to the input after applying the trim offset. The range
+  includes `startMs` and excludes `endMs`. For a [long take](/insvkit/examples/motion/),
+  add the segment's `offsetMs`.
+
+Motion uses the device clock and recorded IMU offset without drift correction.
+The reader scans the requested records in batches. Each source stream is limited to
+2,000,000 samples. The result still holds every matching sample in memory, so a
+full half-hour motion read can use hundreds of MiB. Use narrow windows or cancel
+with a `signal`.
+
+## Request GPS explicitly
+
+Motion and exposure are the defaults. To request GPS alone, pass `streams: ['gps']`.
+A GPS record requires a precise UTC anchor within one second of the segment clock.
+Repeated fixes are retained. A void fix has `valid: false` and null measurements.
+GPS decoding has been tested with synthetic data. Motion and exposure have also
+been checked against X5 footage.
+
+:::caution[Location privacy]
+A trim can retain the full original telemetry record. Limiting a read window changes
+what your program receives. It leaves the stored record intact.
+:::
+
+See [sample fields and units](/insvkit/api/metadata/).

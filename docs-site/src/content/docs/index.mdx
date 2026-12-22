@@ -1,0 +1,52 @@
+---
+title: Insta360 X5 tools for TypeScript
+description: Inspect, trim and verify Insta360 X5 recordings with a TypeScript library for Node.js and Bun.
+template: splash
+hero:
+  title: InsvKit
+  tagline: Trim Insta360 X5 recordings in TypeScript. Keep both lenses and the matching preview without re-encoding.
+  actions:
+    - text: Get started
+      link: /insvkit/getting-started/introduction/
+      icon: right-arrow
+    - text: View on GitHub
+      link: https://github.com/AllyMurray/insvkit
+      icon: github
+      variant: minimal
+---
+
+import { CardGrid, LinkCard } from '@astrojs/starlight/components'
+
+## Explore the library
+
+<CardGrid>
+  <LinkCard title="Make your first cut" href="/insvkit/getting-started/quick-start/"
+    description="Find a matching INSV and LRV, preview the cut points and save a verified clip." />
+  <LinkCard title="Choose keyframes" href="/insvkit/guides/keyframes/"
+    description="Compare alignment modes and see which frames make it into the clip." />
+  <LinkCard title="Read camera data" href="/insvkit/guides/telemetry/"
+    description="Read exposure and motion in a time window, with GPS available on request." />
+  <LinkCard title="Browse the API" href="/insvkit/api/overview/"
+    description="Look up functions, TypeScript types, verification reports and error codes." />
+</CardGrid>
+
+## Preview a cut
+
+[Install InsvKit](/insvkit/getting-started/installation/) in a Node.js or Bun project.
+With both camera files in `input`, try the times from the diagram on your own footage.
+
+```ts
+import { inspectRecording, planTrim } from 'insvkit'
+
+const pair = await inspectRecording('./input/VID_20000101_000000_00_001.insv')
+const plan = planTrim(pair, 1300, 6400, 'expand')
+console.log(plan.fromMs, plan.toMs)
+```
+
+This example only reads files. Real keyframe spacing varies. For a recording split across
+files, [inspect the full timeline](/insvkit/guides/segments/) first.
+
+:::caution[Experimental X5 support]
+Work from copies and keep the originals. Review clips in Insta360 Studio before relying on them.
+A trimmed pair can retain private metadata from outside the cut.
+:::

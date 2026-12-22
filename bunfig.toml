@@ -1,0 +1,6 @@
+[install]
+exact = true
+minimumReleaseAge = 86400
+
+[install.security]
+scanner = "./scripts/release-age-scanner.mjs"

@@ -1,0 +1,30 @@
+---
+title: API overview
+description: All public InsvKit functions, organized by input, operation and return type.
+---
+
+Import named exports from `insvkit`. The table shows the resolved value of each call.
+Only `parseName` and `planTrim` are synchronous. Times are in milliseconds unless a field
+names another unit.
+
+| Call | Result |
+| --- | --- |
+| [parseName(path)](/insvkit/api/inspection/#parsename) | Filename identity and role |
+| [inspect(path)](/insvkit/api/inspection/#inspect) | `Inspection` for one file |
+| [inspectPair(original, preview)](/insvkit/api/inspection/#inspectpair) | `Pair` with shared keyframes |
+| [inspectRecording(input)](/insvkit/api/inspection/#inspectrecording) | `Pair` with automatic preview lookup |
+| [discoverRecordings(directory, options?)](/insvkit/api/inspection/#discoverrecordings) | `DiscoveredRecording[]` |
+| [planTrim(pair, startMs, endMs, alignment?)](/insvkit/api/trimming/#plantrim) | Requested and selected times |
+| [trim(request)](/insvkit/api/trimming/#trim) | `TrimResult` for a path |
+| [trimPair(request)](/insvkit/api/trimming/#trimpair) | `TrimResult` for two explicit paths |
+| [inspectRecording(input, options)](/insvkit/api/recordings/#inspectrecording) | `Recording` for all segments |
+| [trimRecording(request)](/insvkit/api/recordings/#trimrecording) | `RecordingTrimResult` for a path or timeline |
+| [trim(request)](/insvkit/api/recordings/#trimrecording) | `RecordingTrimResult` for a `Recording` input |
+| [readMetadata(path)](/insvkit/api/metadata/#readmetadata) | `CameraMetadata` |
+| [readTelemetry(path, options?)](/insvkit/api/metadata/#readtelemetry) | `Telemetry` |
+| [readRecord(path, id)](/insvkit/api/metadata/#readrecord) | `Buffer` or `null` |
+| [verifyTrim(request)](/insvkit/api/verification/#verifytrim) | `VerificationReport` |
+
+Use [InsvKitError](/insvkit/api/errors/) to handle known failures and
+[ProgressCallback](/insvkit/guides/progress/) for writes or verification.
+See the [public exports](https://github.com/AllyMurray/insvkit/blob/main/src/index.ts) for the complete type list.

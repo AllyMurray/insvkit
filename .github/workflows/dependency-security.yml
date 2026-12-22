@@ -1,0 +1,54 @@
+name: dependency security
+
+on:
+  push:
+    branches:
+      - main
+  schedule:
+    - cron: '17 7 * * *'
+  workflow_dispatch: {}
+  workflow_call:
+    inputs:
+      ref:
+        description: Commit to audit (defaults to the triggering commit)
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - project: library
+            directory: .
+          - project: docs
+            directory: docs-site
+    name: Audit ${{ matrix.project }} dependencies
+    defaults:
+      run:
+        working-directory: ${{ matrix.directory }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.ref || github.sha }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.x
+
+      - name: Set up pinned Bun
+        run: npm install --global "bun@$(cat "$GITHUB_WORKSPACE/.bun-version")"
+
+      # Audit the committed lockfile without installing packages. Failures block
+      # callers' release/deployment jobs, while ordinary ci remains independent.
+      - name: Audit all dependencies
+        run: bun audit

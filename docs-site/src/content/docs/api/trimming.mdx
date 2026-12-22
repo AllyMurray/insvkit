@@ -1,0 +1,68 @@
+---
+title: Planning and trimming
+description: Select shared keyframes and write one INSV and LRV using trim or trimPair.
+---
+
+## planTrim
+
+`planTrim(pair: Pair, startMs: number, endMs: number, alignment?: TrimAlignment)`
+returns `requested: { startMs, endMs }`, the inclusive `fromMs` and `toMs` boundaries,
+and `utcStartMs` or null when the source start is unknown. This function performs no I/O.
+
+The range must satisfy `0 <= startMs < endMs <= pair.durationMs`. Alignment defaults
+to `expand`. The other modes are `contract`, `nearest` and `exact`.
+[Compare the modes](/insvkit/guides/keyframes/) for rounding and failure cases.
+
+## trim
+
+`trim(request: AutoTrimRequest) → Promise<TrimResult>` uses an INSV path in `input`
+and resolves the matching preview. Use the [timeline overload](/insvkit/api/recordings/)
+when `input` is an inspected `Recording`.
+
+```ts
+import { trim, type AutoTrimRequest } from 'insvkit'
+
+const request = {
+  input: './input/VID_20000101_000000_00_001.insv',
+  outputParent: './output',
+  startMs: 1000,
+  endMs: 6000,
+  alignment: 'nearest',
+} satisfies AutoTrimRequest
+
+const clip = await trim(request)
+console.log(clip.requested, clip.firstKeyframeMs, clip.lastKeyframeMs)
+```
+
+## trimPair
+
+`trimPair(request: TrimRequest) → Promise<TrimResult>` takes explicit `original` and
+`preview` paths in place of `input`. This avoids searching the directory. Both paths
+still need to pass [pair inspection](/insvkit/api/inspection/#inspectpair).
+
+## Request fields
+
+Both requests require `outputParent`, an existing local directory separate from the
+input directory, and **one** of these ranges relative to the current input.
+
+| Range | Required fields | Alignment |
+| --- | --- | --- |
+| Time | `startMs`, `endMs` | Optional `alignment` |
+| Explicit keys | `firstKeyframeMs`, `lastKeyframeMs` | Exact only. Omit `alignment`. |
+
+Optional fields are `verification` (default `standard`), `ffmpegPath`, `signal`
+and [onProgress](/insvkit/guides/progress/). The writer checks free space for both
+files plus an 8 MiB margin, then verifies the new pair before making it available.
+
+## TrimResult
+
+| Fields | Value |
+| --- | --- |
+| `directory`, `original`, `preview` | New clip folder and both output paths |
+| `requested` | Input-local `startMs` and `endMs` supplied as times or explicit keys |
+| `firstKeyframeMs`, `lastKeyframeMs` | Actual first and last included frames on the input timeline |
+| `startUtcMs` | UTC time of the first output frame, including prior cuts |
+| `lensFrames`, `previewFrames` | Video frame counts per lens and in the preview |
+| `audioPackets`, `previewAudioPackets` | Copied audio packet counts |
+| `totalBytes` | Combined output size |
+| `verification` | [VerificationReport](/insvkit/api/verification/) |

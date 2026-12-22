@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { gzipSync } from 'node:zlib'
 
 const pkg = JSON.parse(readFileSync('package.json', 'utf8'))
 const dir = mkdtempSync(join(tmpdir(), 'insvkit-consumer-'))
@@ -26,6 +27,12 @@ try {
   const installed = JSON.parse(readFileSync(join(dir, 'node_modules/insvkit/package.json')))
   assert.equal(installed.version, pkg.version)
   assert.equal(installed.license, pkg.license)
+  const code = Buffer.concat(modules.map(name =>
+    readFileSync(join(dir, 'node_modules/insvkit/dist', name + '.js'))))
+  const compressed = gzipSync(code).length
+  console.log(`Installed JavaScript: ${code.length} bytes, ${compressed} bytes gzipped`)
+  assert.ok(code.length <= 100 * 1024, 'JavaScript exceeds 100 KiB')
+  assert.ok(compressed <= 28 * 1024, 'Gzipped JavaScript exceeds 28 KiB')
   writeFileSync(join(dir, 'smoke.mjs'), `
     import assert from 'node:assert/strict'
     import * as kit from 'insvkit'

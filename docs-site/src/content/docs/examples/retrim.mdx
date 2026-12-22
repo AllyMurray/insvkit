@@ -1,0 +1,36 @@
+---
+title: Trimming an existing clip
+description: Shorten a previous InsvKit cut using clip-local times and check its position in the original segment.
+---
+
+Start with a supported `-trim` pair containing at least three shared keyframes.
+This example removes the first keyframe interval and ends on the final shared key.
+Replace the folder name and filename with your previous result.
+
+```ts
+import { inspect, inspectRecording, trim, verifyTrim } from 'insvkit'
+
+const input = './output/x5-example/clip/VID_20000101_000000_00_001-trim.insv'
+const parent = await inspectRecording(input)
+const keys = parent.sharedKeysMs
+if (keys.length < 3) throw new Error('Choose a longer parent clip')
+
+const shorter = await trim({
+  input,
+  outputParent: './output',
+  firstKeyframeMs: keys[1],
+  lastKeyframeMs: keys[keys.length - 1],
+})
+const report = await verifyTrim({ source: parent, output: shorter })
+const file = await inspect(shorter.original)
+console.log(report.status, shorter.firstKeyframeMs, file.range, file.startUtcMs)
+```
+
+`shorter.firstKeyframeMs` is measured from the parent clip. The new file's `range`
+locates it in the original camera segment. Its UTC start includes both cuts.
+InsvKit replaces the previous edit records and uses the original recording clock
+for AAC selection to avoid accumulating rounding errors.
+
+For this check you need the parent pair. Keep the original camera pair as an
+independent reference. Review [writer compatibility](/insvkit/getting-started/introduction/)
+if the parent came from another editor.
