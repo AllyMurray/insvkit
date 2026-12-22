@@ -1,0 +1,47 @@
+:root {
+  --sl-color-accent-low: #0c3936;
+  --sl-color-accent: #4ae1c1;
+  --sl-color-accent-high: #9ef4df;
+  --sl-color-black: #111719;
+  --sl-color-gray-6: #192124;
+  --sl-color-gray-5: #303d41;
+  --sl-color-gray-2: #cad7d9;
+}
+
+:root[data-theme='light'] {
+  --sl-color-accent-low: #d6f5ec;
+  --sl-color-accent: #00766b;
+  --sl-color-accent-high: #05534f;
+  --sl-color-white: #122529;
+  --sl-color-gray-2: #394f53;
+  --sl-color-gray-3: #52696e;
+  --sl-color-gray-5: #d6dfe1;
+  --sl-color-gray-6: #f4f8f8;
+  --sl-color-black: #fff;
+}
+
+h1, h2, .site-title {
+  letter-spacing: -0.035em;
+}
+
+.site-title {
+  color: var(--sl-color-white);
+  gap: 0.6rem;
+  font-weight: 700;
+}
+
+.site-title::before {
+  content: '';
+  width: 1.9rem;
+  height: 1.9rem;
+  background: url('/favicon.svg') center / contain no-repeat;
+}
+
+.sl-markdown-content :is(td, th) {
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+.sl-markdown-content .sl-link-card:hover {
+  border-color: var(--sl-color-accent);
+}

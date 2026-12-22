@@ -1,0 +1,58 @@
+---
+title: Progress and cancellation
+description: Display per-phase progress, handle indeterminate stages and cancel a trim or verification safely.
+---
+
+A trim can finish writing while verification is still running. Use the phase name with
+its percentage, then wait for the promise to resolve before using the returned paths.
+
+```ts
+import { trim, type ProgressCallback } from 'insvkit'
+
+const controller = new AbortController()
+const cancel = () => controller.abort()
+const onProgress: ProgressCallback = (event) => {
+  const value = event.percent === null ? '…' : event.percent.toFixed(1) + '%'
+  console.log(event.phase, event.file ?? '', value)
+  if (event.phase === 'writing') console.log(event.estimatedRemainingMs)
+}
+
+process.once('SIGINT', cancel)
+try {
+  const result = await trim({
+    input: './input/VID_20000101_000000_00_001.insv',
+    outputParent: './output',
+    startMs: 0,
+    endMs: 5000,
+    onProgress,
+    signal: controller.signal,
+  })
+  console.log(result.directory)
+} finally {
+  process.off('SIGINT', cancel)
+}
+```
+
+## Display the current phase
+
+Each `ProgressEvent` includes `elapsedMs`, `phase`, `file` and `percent`. File roles
+are `original` and `preview`. Use an indeterminate indicator when the percentage is null.
+
+| Phase | Fields and behavior |
+| --- | --- |
+| `inspecting`, `planning`, `finalizing` | Both `file` and `percent` are null. |
+| `writing` | `bytesProcessed`, `bytesTotal`, `bytesPerSecond`, `estimatedRemainingMs`. Rate and estimate start as null. |
+| `verifying` | `packetsProcessed`, `packetsTotal`. Quick checks report zero packets and a null percentage. |
+| `decoding` | `framesProcessed`, `framesTotal` for full verification. |
+| `seeking` | `seeksProcessed`, `seeksTotal` for full verification. |
+
+Totals cover both files in one phase. Counts restart at phase changes and each segment.
+Updates are throttled to one per 100 ms, with immediate updates at phase or file
+changes and completion. Callbacks run in order and any returned promise is awaited.
+
+## Stop an operation
+
+In the example, Ctrl+C calls `abort()`. Pass the same signal to discovery, timeline
+inspection, telemetry reading or verification to cancel related work. A thrown callback
+error or abort reason can reach your caller directly. A failed trim can leave hidden
+`.writing-*` directories. Treat those files as private and incomplete.

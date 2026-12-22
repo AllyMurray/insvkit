@@ -1,0 +1,40 @@
+---
+title: Introduction
+description: Understand which X5 files InsvKit can read, what a trim preserves and where the format has limits.
+---
+
+InsvKit is an ESM library for TypeScript and JavaScript. It reads local Insta360 X5 camera
+files and writes shorter clips that keep the two lens tracks editable in Insta360 Studio.
+Copying compressed packets avoids a new encode. It also limits where a cut can start and end.
+
+## What makes a pair?
+
+A camera segment has two files in the same directory. The **INSV** carries both lens tracks.
+The smaller **LRV** supplies a preview. They can run at different frame rates. InsvKit finds
+keyframes at the same instant in all three video tracks and copies whole AAC packets.
+
+| If you have | Start with |
+| --- | --- |
+| One INSV and its preview | [Make a first cut](/insvkit/getting-started/quick-start/) |
+| A folder of camera files | [Discover pairs](/insvkit/guides/pairing/) |
+| Several numbered parts of one recording | [Build a timeline](/insvkit/guides/segments/) |
+| Only an original | [Inspect one file](/insvkit/api/inspection/#inspect) or [read metadata](/insvkit/api/metadata/) |
+| A previous InsvKit clip | [Trim an existing clip](/insvkit/examples/retrim/) |
+
+## Supported writer layout
+
+- Indexed v3 metadata, two synchronized constant-rate HEVC lens tracks, a constant-rate AVC preview and 48 kHz AAC.
+- Camera filenames or a matching `-trim` pair with a supported linear frame map and edit records.
+- One sample per chunk, with grouped AAC packets supported on the tested Studio layout. Frames must be in presentation order. Output offsets must fit in 32 bits.
+
+Real camera tests cover 59.94 fps originals with 29.97 fps previews. Generated containers
+exercise other rates. Repeat cuts have been tested with InsvKit 0.1.1 clips and one Studio
+6.1.2 *Video (Original)* export. Other modes and editors may produce unsupported layouts.
+
+:::caution[Keep your original files]
+This format is reverse engineered. Use trusted local directories, work on copies and
+[check the clip before sharing](/insvkit/guides/verification/). Trimming does not stitch
+the lenses, recreate a missing preview or remove sensitive metadata.
+:::
+
+Next, [install InsvKit](/insvkit/getting-started/installation/).

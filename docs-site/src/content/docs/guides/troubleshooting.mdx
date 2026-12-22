@@ -1,0 +1,52 @@
+---
+title: Troubleshooting
+description: Diagnose missing previews, invalid ranges, unsupported layouts, write failures and verification problems.
+---
+
+Branch on `InsvKitError.code`. Messages can change between releases. Let native read
+errors, abort reasons and exceptions from your own callbacks propagate separately.
+
+```ts
+import { InsvKitError, trim } from 'insvkit'
+
+try {
+  await trim({
+    input: './input/VID_20000101_000000_00_001.insv',
+    outputParent: './output',
+    startMs: 0,
+    endMs: 5000,
+  })
+} catch (error) {
+  if (!(error instanceof InsvKitError)) throw error
+  if (error.code === 'MISSING_PREVIEW') {
+    console.warn('Copy the matching preview into the input folder')
+  } else if (error.code === 'INSUFFICIENT_SPACE') {
+    console.warn('Check free space', error.details.requiredBytes)
+  } else {
+    throw error
+  }
+}
+```
+
+## Inspection succeeds but writing fails
+
+An inspection can read a wider set of layouts than the writer supports.
+Check the [writer layout](/insvkit/getting-started/introduction/#supported-writer-layout),
+the suffix on both files and the embedded clocks. Copy the original files into a trusted
+directory, create a separate output folder and leave the inputs untouched during the cut.
+
+## The requested end is within the video
+
+Look up `pair.sharedKeysMs.at(-1)`. The last shared key can occur before the end of
+the video. With `expand`, a later requested end has no valid boundary. With `nearest`
+or `contract`, both endpoints can fall on the same key. Review
+[the selected boundaries](/insvkit/guides/keyframes/) before retrying.
+
+## Full verification fails
+
+Check the location of FFmpeg and use an explicit trusted `ffmpegPath` if needed.
+For a moved clip, ensure the expected time range is relative to the input that made
+it. For a recording tail, include `throughEnd`. If packet checks fail, keep the
+sources and investigate the copy before using the output.
+
+For other failures, look up [all error codes](/insvkit/api/errors/).

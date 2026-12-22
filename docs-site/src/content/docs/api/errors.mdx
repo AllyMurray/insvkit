@@ -1,0 +1,38 @@
+---
+title: Error codes
+description: Every InsvKitErrorCode, its cause and the optional details supplied for recovery.
+---
+
+Use `error instanceof InsvKitError` before reading `error.code`. The code has type
+`InsvKitErrorCode`. The human-readable message can change. Wrapped errors can expose
+the original exception as `cause`.
+
+| Code | Meaning |
+| --- | --- |
+| `INVALID_ARGUMENT` | An option, stream name, record ID or combination of request fields is invalid. |
+| `INVALID_FILENAME` | A filename or camera role does not match the expected pattern. |
+| `INVALID_RANGE` | Times are invalid or cannot resolve to usable keyframes. |
+| `MISSING_ORIGINAL` | A matching INSV could not be located. |
+| `MISSING_PREVIEW` | A matching LRV could not be located. |
+| `DUPLICATE_RECORDING` | A role or camera sequence number has multiple candidates. |
+| `PAIR_MISMATCH` | Filenames, paths or media timing do not agree. |
+| `MISSING_SEGMENT` | A selected interval crosses a missing sequence number. |
+| `TIMELINE_DISCONTINUITY` | Clocks are out of order, an endpoint falls in a gap or the cut crosses an unapproved gap or overlap. |
+| `UNSUPPORTED_FORMAT` | The container, track layout or metadata cannot be interpreted safely. |
+| `INPUT_CHANGED` | The input changed since inspection or during the operation. |
+| `UNSAFE_OUTPUT` | The output directory resolves to an input directory. |
+| `INSUFFICIENT_SPACE` | The preflight space check failed or the disk filled up while writing. |
+| `WRITE_FAILED` | The writer could not create or finish the output. |
+| `VERIFICATION_FAILED` | The output failed a consistency, packet or decoding check. |
+| `FFMPEG_NOT_FOUND` | The executable required for full verification is unavailable. |
+| `IO_ERROR` | Discovery encountered an unexpected read error. |
+
+## Additional details
+
+`InsvKitErrorDetails` has optional `originals` and `previews` candidate arrays and
+`requiredBytes` and `availableBytes` for the free-space check. The required count
+includes a safety margin. A disk that fills up during a write can lack these counts.
+
+Discovery can return a `RecordingIssue` with a code in place of a pair. Native file
+errors, callback failures and abort reasons can also propagate directly.
+See [error handling examples](/insvkit/guides/troubleshooting/).

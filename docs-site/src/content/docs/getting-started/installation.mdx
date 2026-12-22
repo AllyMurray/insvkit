@@ -1,0 +1,54 @@
+---
+title: Installation
+description: Install the ESM package for Node.js 22 or later or Bun and check that your import works.
+---
+
+Use Node.js 22 or later, or Bun, with access to local files. The package ships its TypeScript
+declarations and has no runtime package dependencies. Run it in a server or desktop process
+with filesystem access.
+
+import { Tabs, TabItem } from '@astrojs/starlight/components'
+
+<Tabs syncKey="package-manager">
+  <TabItem label="Bun">
+    ```sh
+    bun add insvkit
+    ```
+  </TabItem>
+  <TabItem label="npm">
+    ```sh
+    npm install insvkit
+    ```
+  </TabItem>
+</Tabs>
+
+## Check the import
+
+Save this as `check.mjs`. Run `node check.mjs` or `bun check.mjs`. The parser uses only
+the filename, so this check works without camera files.
+
+```js
+import { parseName } from 'insvkit'
+
+const name = parseName('VID_20000101_000000_00_001.insv')
+console.log(name.segment) // "001"
+```
+
+Use ESM imports in a `.mjs` file or a project with `"type": "module"`. For a TypeScript
+project targeting Node.js, use `module: "NodeNext"` and install `@types/node` for Node types
+such as `Buffer`.
+
+## Optional full verification
+
+Only `full` verification needs FFmpeg. Make a trusted `ffmpeg` executable available on
+`PATH` or pass `ffmpegPath` to the [writer](/insvkit/api/trimming/) or
+[verifier](/insvkit/api/verification/). The default `standard` check works without it.
+
+## Upgrading
+
+The package is in initial development. A minor release in the `0.x` series can change
+the API. Commit your lockfile and check the
+[changelog](https://github.com/AllyMurray/insvkit/blob/main/CHANGELOG.md).
+For example, code written before 0.5.0 uses `videos` where current inspections expose `videoTracks`.
+
+[Try the quick start](/insvkit/getting-started/quick-start/) with a pair of camera files.

@@ -1,5 +1,7 @@
 # InsvKit
 
+[Documentation](https://allymurray.github.io/insvkit/) · [Quick start](https://allymurray.github.io/insvkit/getting-started/quick-start/) · [API reference](https://allymurray.github.io/insvkit/api/overview/) · [Examples](https://allymurray.github.io/insvkit/examples/batch/)
+
 InsvKit is a TypeScript library for inspecting and trimming Insta360 X5 recordings. It copies the compressed video and audio packets into a new INSV and matching LRV preview. Both lens tracks stay editable in Insta360 Studio.
 
 The package is ESM for Bun and Node.js 22+. It has no runtime package dependencies. Only full verification requires an FFmpeg executable.
@@ -18,16 +20,30 @@ InsvKit is in initial development. While the version is `0.x`, minor releases ma
 
 ## Build from source
 
-From a checkout with Bun installed, run
+Use Node.js 24 and the Bun release in `.bun-version` for development.
 
 ```sh
 bun install --frozen-lockfile
+bun run lint
 bun run build
-bun test
+bun run test
 bun run test:node
 ```
 
-Run `bun run test:package` to build, install and test a local tarball. See [Releasing](https://github.com/AllyMurray/insvkit/blob/main/RELEASING.md) for the publication process. The examples use fictitious filenames.
+Run `bun run test:package` to build, install and test a local tarball. This also checks the installed JavaScript against budgets of 100 KiB raw and 28 KiB gzipped. See [Releasing](https://github.com/AllyMurray/insvkit/blob/main/RELEASING.md) for the publication process. The examples use fictitious filenames.
+
+## Work on the documentation
+
+The Astro Starlight site has its own dependency lockfile. After building the library, run these commands from the repository root.
+
+```sh
+(cd docs-site && bun install --frozen-lockfile)
+bun run docs:test
+bun run docs:build
+bun run docs:preview
+```
+
+Use `bun run docs:dev` for live editing. Open the printed URL under `/insvkit/`. Edit pages in `docs-site/src/content/docs/` and navigation in `docs-site/astro.config.mjs`. The production build includes the search index. Keep examples self-contained so CI can typecheck them against the compiled library.
 
 ## Trim from an INSV path
 

@@ -35,6 +35,12 @@ export function releaseMode({ version, previous, pending, requested, pushMessage
   return requested === undefined ? 'stage' : 'verify'
 }
 
+export function shouldDeployDocs(mode, changedPaths) {
+  if (mode === 'verify') return false
+  return mode === 'stage' || mode === 'prepare' || changedPaths.some(path =>
+    path.startsWith('docs-site/') || path === '.github/workflows/deploy-docs.yml')
+}
+
 function plan(version) {
   const { BEFORE_SHA, GITHUB_EVENT_NAME, GITHUB_OUTPUT, REQUESTED_VERSION } = process.env
   const previous = BEFORE_SHA && !/^0+$/.test(BEFORE_SHA)
@@ -51,6 +57,36 @@ function plan(version) {
   }
   console.log('Release mode:', mode, version)
   appendFileSync(GITHUB_OUTPUT, 'mode=' + mode + '\nversion=' + version + '\n')
+  if (GITHUB_EVENT_NAME === 'push') {
+    const changedPaths = previous
+      ? run('git', ['diff', '--name-only', BEFORE_SHA, 'HEAD']).split('\n')
+      : ['docs-site/']
+    if (shouldDeployDocs(mode, changedPaths)) {
+      appendFileSync(GITHUB_OUTPUT, 'docs_ref=' + run('git', ['rev-parse', 'HEAD']) + '\n')
+    }
+  }
+}
+
+// Require the push run for the exact merged commit, including every consumer runtime.
+export async function validateCi(sha, api = path => JSON.parse(run('gh', ['api', path])), sleep = delay) {
+  assert.match(sha, /^[a-f0-9]{40}$/)
+  const actions = 'repos/AllyMurray/insvkit/actions'
+  for (let attempt = 0; attempt < 80; attempt++) {
+    if (attempt) await sleep(15_000)
+    const { workflow_runs } = api(`${actions}/workflows/ci.yml/runs?event=push&head_sha=${sha}`)
+    const ci = workflow_runs.find(item =>
+      item.head_sha === sha && item.head_branch === 'main' && item.event === 'push')
+    if (ci?.status !== 'completed') continue
+    assert.equal(ci.conclusion, 'success', 'Merged release CI failed: ' + ci.html_url)
+    const { jobs } = api(`${actions}/runs/${ci.id}/jobs`)
+    for (const name of ['validate (22.x)', 'validate (24.x)', 'docs']) {
+      assert.ok(jobs.some(job =>
+        job.name === name && job.head_sha === sha && job.conclusion === 'success'),
+      'Required CI job did not pass: ' + name)
+    }
+    return
+  }
+  throw new Error('Timed out waiting for CI. Rerun the release after CI succeeds.')
 }
 
 const sha512 = data => createHash('sha512').update(data).digest('base64')
@@ -140,11 +176,12 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   switch (process.argv[2]) {
     case 'check': break
     case 'plan': plan(version); break
+    case 'validate-ci': await validateCi(process.env.GITHUB_SHA); break
     case 'stage': await stage(version, process.argv[3]); break
     case 'verify':
       await verifyPublication(version, releaseDigest(version))
       console.log('Verified public npm package insvkit@' + version)
       break
-    default: throw new Error('Expected check, plan, stage or verify')
+    default: throw new Error('Expected check, plan, validate-ci, stage or verify')
   }
 }

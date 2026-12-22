@@ -1,0 +1,38 @@
+---
+title: Verifying a copied pair
+description: Copy a clip to a fresh destination and check the relocated files against the original camera pair.
+---
+
+Keep the camera pair and the result of the trim. After copying the two files to
+another directory, pass the new paths along with the expected endpoints.
+This example assumes a source with at least five seconds of usable shared keyframes.
+
+```ts
+import { constants } from 'node:fs'
+import { copyFile, mkdir, mkdtemp } from 'node:fs/promises'
+import { basename, join } from 'node:path'
+import { inspectRecording, trim, verifyTrim } from 'insvkit'
+
+const input = './input/VID_20000101_000000_00_001.insv'
+const source = await inspectRecording(input)
+await mkdir('./output', { recursive: true })
+const clip = await trim({ input, outputParent: './output', startMs: 0, endMs: 5000 })
+
+await mkdir('./backup', { recursive: true })
+const folder = await mkdtemp('./backup/clip-')
+const original = join(folder, basename(clip.original))
+const preview = join(folder, basename(clip.preview))
+await copyFile(clip.original, original, constants.COPYFILE_EXCL)
+await copyFile(clip.preview, preview, constants.COPYFILE_EXCL)
+
+const report = await verifyTrim({
+  source,
+  output: { ...clip, original, preview },
+  mode: 'standard',
+})
+console.log(report.status, report.level, report.packetsVerified)
+```
+
+The two files must remain together with their matching names. If you move a
+multi-segment result, repeat the check for each output and use the corresponding
+source pair by segment index. See [end-of-file verification](/insvkit/api/verification/).

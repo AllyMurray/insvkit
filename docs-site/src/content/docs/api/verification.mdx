@@ -1,0 +1,37 @@
+---
+title: Verification
+description: Check an exported or relocated pair against its input and read the resulting verification report.
+---
+
+## verifyTrim
+
+`verifyTrim(request: VerifyRequest) → Promise<VerificationReport>` reopens the source
+and output files without writing to them. It expects the layout produced by this writer.
+
+| Field | Required | Value |
+| --- | --- | --- |
+| `source` | Yes | An inspected `Pair` or `{ original, preview }` source paths |
+| `output` | Yes | A trim result, a segment result or the two output paths with optional expected boundaries |
+| `mode` | No | `VerificationLevel`. Defaults to `standard`. |
+| `ffmpegPath` | No | Trusted executable for `full`. Defaults to `ffmpeg` on PATH. |
+| `signal`, `onProgress` | No | Abort signal and [progress callback](/insvkit/guides/progress/) |
+
+For `output`, preserve `firstKeyframeMs` and `lastKeyframeMs` to check intent.
+For an end-of-file cut, supply `throughEnd: true` and omit `lastKeyframeMs`.
+When verifying a repeated trim, use its immediate parent as `source`.
+
+## VerificationReport
+
+| Field | Value |
+| --- | --- |
+| `level` | `none`, `quick`, `standard` or `full` |
+| `status` | `unverified` for `none`, otherwise `passed` on success |
+| `metadataVerified` | Whether metadata checks passed |
+| `packetsVerified` | Number of retained packets compared by hash |
+| `videoFramesDecoded`, `audioSamplesDecoded` | Video and audio counts from full decoding |
+| `seeksVerified` | Keyframe seeks compared with sequential decoding |
+| `elapsedMs` | Time spent verifying in milliseconds |
+
+Counters for skipped checks are zero. A failed check rejects the promise.
+See [how to choose a level](/insvkit/guides/verification/) and
+[how to verify a backup](/insvkit/examples/backup/).

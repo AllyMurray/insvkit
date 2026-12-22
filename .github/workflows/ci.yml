@@ -1,0 +1,84 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: [22.x, 24.x]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node-version }}
+      - name: Verify Bun version declarations
+        run: node scripts/check-bun-version.mjs
+      - name: Set up pinned Bun
+        run: npm install --global "bun@$(cat .bun-version)"
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+      - name: Check dependency audit regressions
+        if: matrix.node-version == '24.x' && github.event_name == 'pull_request'
+        env:
+          AUDIT_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: bun scripts/audit-dependencies.mjs . "$AUDIT_BASE_SHA"
+      - name: Lint, typecheck and test sources with Bun
+        if: matrix.node-version == '24.x'
+        run: |
+          bun run lint
+          bun run check
+          bun run test
+      - name: Build and test compiled library
+        run: bun run test:node
+      - name: Test package size, installed imports and consumer types
+        run: bun run test:package
+      - name: Typecheck documentation examples
+        if: matrix.node-version == '24.x'
+        run: bun run docs:test
+      - name: Look for pending changesets
+        id: plan
+        if: matrix.node-version == '24.x' && github.event_name == 'pull_request'
+        run: node scripts/release.mjs plan
+      - name: Check proposed changeset version
+        if: steps.plan.outputs.mode == 'prepare'
+        run: |
+          bun x --no-install changeset version
+          node scripts/release.mjs check
+
+  docs:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: docs-site
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.x
+      - name: Set up pinned Bun
+        run: npm install --global "bun@$(cat "$GITHUB_WORKSPACE/.bun-version")"
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+      - name: Check dependency audit regressions
+        if: github.event_name == 'pull_request'
+        env:
+          AUDIT_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: bun ../scripts/audit-dependencies.mjs docs-site "$AUDIT_BASE_SHA"
+      - name: Build documentation
+        run: bun run build

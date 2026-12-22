@@ -1,0 +1,43 @@
+---
+title: Verifying and sharing clips
+description: Pick a verification level, repeat checks after copying files and review sensitive camera metadata before sharing.
+---
+
+Every trim defaults to `standard`. If a check fails, the writer rejects the operation
+before making the clip available. For a separate read-only check, call `verifyTrim`.
+
+| Level | What you learn |
+| --- | --- |
+| `none` | No readback took place. The status is `unverified`. |
+| `quick` | The pair, timing, sample tables, dimensions, frame counts, camera metadata and edits match expectations. |
+| `standard` | Quick checks passed and every retained packet on every track matched its source SHA-256 digest. |
+| `full` | Standard checks passed, FFmpeg decoded both files, audio and video were continuous, and keyframe seeks matched sequential decoding. |
+
+## Repeat verification
+
+Use `verification` when trimming and `mode` for a separate verification. This example
+assumes a source with shared keyframes bracketing the first five seconds, an existing
+output folder and a trusted FFmpeg executable on `PATH`.
+
+```ts
+import { inspectRecording, trim, verifyTrim } from 'insvkit'
+
+const input = './input/VID_20000101_000000_00_001.insv'
+const source = await inspectRecording(input)
+const clip = await trim({ input, outputParent: './output', startMs: 0, endMs: 5000 })
+const report = await verifyTrim({ source, output: clip, mode: 'full' })
+console.log(report.status, report.level, report.seeksVerified)
+```
+
+Pass the entire result so the verifier checks the expected boundaries. With only output
+paths, verification uses the range stored in the clip. For a copy on another drive,
+[replace the two paths](/insvkit/examples/backup/). Verification compares against the
+supplied pair. Damage already present there needs an independent reference.
+
+## Before sharing
+
+1. Keep both input files. Verify the final copy and check `status === 'passed'` and the chosen `level`.
+2. Open the INSV in Studio with the LRV next to it. Check both endpoint frames, seek through the clip and listen for sync.
+3. Review privacy. Thumbnails, location history, device details and motion can cover the entire source segment. If those details are private, keep the pair local and inspect a separate export before sharing it.
+
+[Verification report fields](/insvkit/api/verification/) · [Troubleshooting](/insvkit/guides/troubleshooting/)

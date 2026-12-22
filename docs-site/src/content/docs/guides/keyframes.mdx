@@ -1,0 +1,58 @@
+---
+title: Choosing keyframes
+description: Preview lossless cut boundaries, compare expand, contract, nearest and exact, and understand inclusive endpoints.
+---
+
+A keyframe can be decoded independently. InsvKit cuts at times where **both lens
+tracks and the preview** have a keyframe. A 60 fps stream can have keyframes a second
+apart. Use `pair.sharedKeysMs` to find the usable times.
+
+## Compare alignment modes
+
+Suppose the tracks share a keyframe every second and you request **1.3 to 6.4 seconds**.
+These are the first and last frames included in each case.
+
+| Alignment | Included frames | Reason |
+| --- | --- | --- |
+| `expand` (default) | 1 s to 7 s | Covers the whole request by rounding outwards. |
+| `contract` | 2 s to 6 s | Keeps both boundaries inside the request. |
+| `nearest` | 1 s to 6 s | Uses the closest key at each end. Ties go outwards. |
+| `exact` | Rejected | Neither requested time is a shared keyframe. |
+
+## Write the reviewed range
+
+This example expects at least seven seconds of usable footage and an existing
+`output` directory. Planning checks the video boundaries without writing anything.
+Pass the selected keys to the writer to keep those precise times.
+
+```ts
+import { inspectRecording, planTrim, trimPair } from 'insvkit'
+
+const pair = await inspectRecording('./input/VID_20000101_000000_00_001.insv')
+const plan = planTrim(pair, 1300, 6400, 'expand')
+console.log(plan.requested, plan.fromMs, plan.toMs)
+
+const clip = await trimPair({
+  original: pair.original.path,
+  preview: pair.preview.path,
+  firstKeyframeMs: plan.fromMs,
+  lastKeyframeMs: plan.toMs,
+  outputParent: './output',
+})
+console.log(clip.lensFrames, clip.previewFrames)
+```
+
+To keep the original user request in `clip.requested`, pass `startMs`, `endMs` and
+`alignment` to the writer instead of the two explicit keys. The writer checks the
+layout and free space as well.
+
+## Account for both endpoint frames
+
+Two adjacent cuts that share a boundary both contain that frame. AAC packets that
+overlap the cut are copied whole. Both tracks start at zero in the new container,
+and their durations may differ slightly.
+
+Every alignment needs two distinct increasing keys. A request past the last shared
+keyframe can fail with `INVALID_RANGE` even if the video continues. Choose the last
+available key explicitly, or use [a recording trim](/insvkit/guides/segments/) on
+unedited camera footage to include the tail.

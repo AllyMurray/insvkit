@@ -1,0 +1,9 @@
+[install]
+exact = true
+minimumReleaseAge = 86400
+linker = "isolated"
+# Astro imports this native parser from its prerendered bundle.
+publicHoistPattern = ["@bruits/satteri-*"]
+
+[install.security]
+scanner = "../scripts/release-age-scanner.mjs"

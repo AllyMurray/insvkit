@@ -1,0 +1,50 @@
+---
+title: Finding recording pairs
+description: Match original X5 files and low-resolution previews, diagnose missing files and choose the correct inspection function.
+---
+
+Use `discoverRecordings` when you have a folder. For a single INSV, use
+`inspectRecording` to find its sibling. If you already have both paths, pass them to
+`inspectPair` in original, preview order.
+
+## Scan one directory
+
+```ts
+import { discoverRecordings } from 'insvkit'
+
+for (const item of await discoverRecordings('./input')) {
+  if (item.status === 'paired') {
+    console.log(item.original.name.segment, item.fps, item.preview.fps)
+  } else {
+    console.warn(item.code, item.message, item.originals, item.previews)
+  }
+}
+```
+
+The scan returns absolute paths and skips hidden files, symlinks, subdirectories and
+unrelated extensions. A bad pair leaves other results available. A failure reading the
+directory itself rejects the whole call.
+
+## Read the filename
+
+For `VID_20000101_000000_00_001.insv`, the preview is `LRV_20000101_000000_01_001.lrv`.
+Both identify recording `20000101_000000` and segment `001`. The role changes from `00`
+to `01`. Edits also need matching suffixes. For example, both paths of a trimmed pair
+end in `-trim` before the extension.
+
+| Status | What to do |
+| --- | --- |
+| `paired` | Inspect `sharedKeysMs` or pass both paths to [trimPair](/insvkit/api/trimming/#trimpair). |
+| `missing-preview` | Recover the LRV from the same camera segment. |
+| `orphan-preview` | Locate the matching camera original. |
+| `duplicate` | Check the candidate paths. Put each camera's pair in its own folder. |
+| `invalid` | Read the issue code. Check spelling, file access, format and timing. |
+
+Keep files from different cameras separate even when their clocks match. Camera names
+and matching timestamps alone cannot prove both files show the same scene.
+
+## One recording, many results
+
+A long recording has one entry per segment. Use [the timeline API](/insvkit/guides/segments/)
+to cut across them. For an independent cut per entry, see the
+[batch example](/insvkit/examples/batch/).

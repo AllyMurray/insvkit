@@ -1,0 +1,61 @@
+---
+title: Quick start
+description: Make a small, verified clip using two keyframes from a local X5 recording.
+---
+
+Start with a short test. This example finds the first two shared keyframes in your
+recording and saves the interval between them, including both frames.
+
+## Prepare the files
+
+Copy one unedited pair into an `input` folder. Keep the camera filenames. The names
+below are fictitious. Replace the INSV path in the script with your own.
+
+```text
+input/
+  VID_20000101_000000_00_001.insv
+  LRV_20000101_000000_01_001.lrv
+```
+
+## Save the clip
+
+After [installing the package](/insvkit/getting-started/installation/), save this as
+`clip.mjs`. The script creates a separate output folder. It stops before writing if
+the pair has fewer than two shared keyframes.
+
+```js
+import { mkdir } from 'node:fs/promises'
+import { inspectRecording, trim } from 'insvkit'
+
+const input = './input/VID_20000101_000000_00_001.insv'
+const pair = await inspectRecording(input)
+console.log(pair.fps, pair.durationMs, pair.preview.path)
+
+const [firstKeyframeMs, lastKeyframeMs] = pair.sharedKeysMs
+if (lastKeyframeMs === undefined) throw new Error('Need two shared keyframes')
+
+await mkdir('./output', { recursive: true })
+const clip = await trim({
+  input,
+  outputParent: './output',
+  firstKeyframeMs,
+  lastKeyframeMs,
+})
+console.log(clip.directory, clip.verification.status)
+```
+
+Run `node clip.mjs` or `bun clip.mjs` from the directory containing `input`.
+
+## Check the result
+
+Look for `passed` and a new `x5-*/clip` directory containing a `-trim.insv` and its
+`-trim.lrv`. Standard verification checks the retained packets against the source.
+Open the INSV in Studio with its preview alongside it, seek through the clip and check sound.
+
+:::caution
+Keep both source files. Camera metadata, thumbnails and location information can survive
+even when the corresponding video is cut out.
+:::
+
+For a longer cut, [request a time range](/insvkit/guides/keyframes/). If the preview
+could not be found, [check the filenames](/insvkit/guides/pairing/).

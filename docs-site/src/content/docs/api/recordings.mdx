@@ -1,0 +1,56 @@
+---
+title: Recording timelines
+description: Inspect multi-file takes and understand Recording, RecordingSegment, TimelineIssue and RecordingTrimResult.
+---
+
+## inspectRecording
+
+`inspectRecording(input: string, { segments: 'all', signal? }) → Promise<Recording>`
+takes an unedited INSV. It inspects all unedited sibling pairs with the same recording
+timestamp. With no options this function returns [one Pair](/insvkit/api/inspection/#inspectrecording).
+
+| Recording field | Meaning |
+| --- | --- |
+| `input` | Absolute path used to find the siblings |
+| `startUtcMs`, `durationMs` | Start of the first available segment and end of the timeline relative to it |
+| `segments` | Ordered `RecordingSegment[]` |
+| `issues` | `TimelineIssue[]` for the inspected take |
+| `revision` | Opaque identity checked before writing. Keep it private as it can include local paths. |
+
+A `RecordingSegment` has numeric `index`, `offsetMs`, `durationMs`, `startUtcMs` and
+the inspected `pair`. The offset is measured from the first available segment.
+A `TimelineIssue` names `previous` and `next` segment indices, `deltaMs` between
+the previous end and the next start, and `kind` (`missing-segment`, `gap` or `overlap`).
+
+## trimRecording
+
+`trimRecording(request: RecordingTrimRequest) → Promise<RecordingTrimResult>` accepts
+`input` as an original path or a `Recording`. The `trim` overload accepts a `Recording`
+for the same result. A string passed to `trim` selects just one pair.
+
+```ts
+import { trimRecording } from 'insvkit'
+
+const result = await trimRecording({
+  input: './input/VID_20000101_000000_00_001.insv',
+  outputParent: './output',
+  startMs: 0,
+  endMs: 5000,
+})
+console.log(result.directory, result.issues)
+```
+
+Supply an existing `outputParent` and timeline-relative `startMs` and `endMs`.
+Optional fields are `signal`, `onProgress`, `verification`, `ffmpegPath` and
+`allowDiscontinuities` (default false). Alignment is always outwards. Do not pass
+explicit keyframes. [Review any gaps or overlaps](/insvkit/guides/segments/) first.
+
+## RecordingTrimResult
+
+The result has `directory`, the overall `requested` time range, timeline `issues` and
+a `segments` array. Each element carries the [single-pair result fields](/insvkit/api/trimming/#trimresult)
+with a segment-local `requested` range, plus `index`, `offsetMs`, `throughEnd` and `endMs`.
+
+For a normal cut, `endMs` is the included last keyframe. When `throughEnd` is true,
+`endMs` is the exclusive video end and `lastKeyframeMs` is undefined. Each pair has
+its own verification report. The output folder appears after all pairs pass their checks.

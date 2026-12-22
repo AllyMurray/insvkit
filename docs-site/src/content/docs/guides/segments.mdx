@@ -1,0 +1,62 @@
+---
+title: Multi-segment recordings
+description: Use UTC offsets to select a range across numbered camera segments and handle gaps, overlaps and end-of-file cuts.
+---
+
+A long X5 take can span several numbered INSV and LRV pairs. Place all unedited
+files from the take in one folder. Start from **any original**. InsvKit sorts by
+segment number and measures offsets from the first available segment's embedded UTC start.
+
+## Inspect before writing
+
+This example selects the last two seconds of the first segment and the first two
+seconds of the second segment on a continuous timeline. It assumes both segments
+are longer than two seconds.
+
+```ts
+import { inspectRecording, trim } from 'insvkit'
+
+const input = './input/VID_20000101_000000_00_002.insv'
+const take = await inspectRecording(input, { segments: 'all' })
+console.table(take.segments.map(({ index, offsetMs, durationMs }) =>
+  ({ index, offsetMs, durationMs })))
+console.table(take.issues)
+
+if (!take.segments[1] || take.issues.length) throw new Error('Review the timeline')
+const boundary = take.segments[1].offsetMs
+const batch = await trim({
+  input: take,
+  startMs: boundary - 2000,
+  endMs: boundary + 2000,
+  outputParent: './output',
+})
+for (const part of batch.segments) console.log(part.index, part.original, part.preview)
+```
+
+The range includes the start and excludes the end when **selecting segments**. A cut
+ending at the next segment's start leaves that segment out. Each selected pair then
+expands to shared keyframes. The result contains a separate clip for each part.
+
+## Resolve discontinuities
+
+A positive `deltaMs` means a gap. A negative value means overlap. Small differences can
+arise from clock precision. By default a cut crossing either fails. Only after reviewing
+the footage, set `allowDiscontinuities: true` to preserve both sides at their original
+offsets. Gaps stay empty and overlapping footage stays duplicated.
+
+The option cannot bridge a missing sequence number or move an endpoint out of a gap.
+Recover the files or select a smaller interval. The scanner cannot infer missing
+footage before the first or after the last available segment.
+
+## Keep the last frames
+
+When there is no later shared keyframe, `throughEnd` is true. The writer copies
+the remaining frames and AAC packets. The local `endMs` is exclusive and
+`lastKeyframeMs` is undefined. Pass the complete segment result to `verifyTrim`.
+
+:::caution
+A final non-keyframe can prevent repeat trims. End-of-file cuts have passed decoding
+and seeking on an X5 test copy. Studio import for these cuts remains unverified.
+:::
+
+See the [recording types and overloads](/insvkit/api/recordings/) for a one-call alternative.

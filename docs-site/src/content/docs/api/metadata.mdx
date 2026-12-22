@@ -1,0 +1,55 @@
+---
+title: Metadata and telemetry
+description: CameraMetadata, TelemetryOptions, motion, exposure and GPS sample fields, plus raw indexed records.
+---
+
+## readMetadata
+
+`readMetadata(path: string) → Promise<CameraMetadata>` reads camera and video
+information from one file. The result excludes the serial number and GPS coordinates.
+
+| Fields | Meaning |
+| --- | --- |
+| `cameraModel`, `firmwareVersion`, `colorProfile` | Camera strings, null if unavailable |
+| `rollingShutterMs`, `nominalFps` | Recorded settings, null if unavailable |
+| `fps`, `width`, `height` | Encoded rate and dimensions of the first video track |
+| `durationMs`, `startUtcMs` | Duration of the video frames and nullable UTC start |
+| `hasGyro`, `hasExposure`, `hasGps` | Presence of nonempty indexed records |
+
+## readTelemetry
+
+`readTelemetry(path: string, options?: TelemetryOptions) → Promise<Telemetry>`
+accepts `streams` (a readonly array of `TelemetryStream` names), `startMs`,
+`endMs` and `signal`. Defaults are `['imu', 'exposure']` over the whole video.
+The start is included and the end excluded. Use increasing, finite times in the video.
+
+| Stream | Sample fields |
+| --- | --- |
+| `imu` | `ImuSample` has `timeMs`, `accelerationG` and `angularVelocityRadPerSec`. Each vector has camera axes `x`, `y`, `z`. |
+| `exposure` | `ExposureSample` has `timeMs` and `shutterSeconds`. |
+| `gps` | `GpsSample` has `timeMs`, `utcMs`, `valid`, `latitude`, `longitude`, `speedMps`, `headingDegrees` and `altitudeM`. Coordinates are in degrees. |
+
+Measurements for a void GPS fix are null. Each stream is an array or null.
+See [telemetry windows and availability](/insvkit/guides/telemetry/) for how to
+interpret missing results and limit memory use.
+
+## readRecord
+
+`readRecord(path: string, id: number) → Promise<Buffer | null>` reads one indexed
+payload by integer ID from 1 to 255. An absent record returns null.
+`Inspection.records` contains `RecordInfo` entries with `id`, `format`, `offset` and `length`.
+
+```ts
+import { inspect, readRecord } from 'insvkit'
+
+const input = './input/VID_20000101_000000_00_001.insv'
+const file = await inspect(input)
+if (file.records.some(record => record.id === 1)) {
+  const info = await readRecord(input, 1)
+  console.log(info?.byteLength)
+}
+```
+
+Record IDs 1, 3, 4 and 7 hold camera information, motion, exposure and GPS respectively.
+Raw reads have a 16 MiB budget per call including index reads. Use `readTelemetry`
+for larger sample records. Avoid logging payloads as they can contain private data.

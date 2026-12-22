@@ -1,0 +1,42 @@
+---
+title: Batch trimming
+description: Make a short clip from every usable pair in a directory while reporting files that need attention.
+---
+
+This script writes the first shared keyframe interval from each paired entry.
+It scans once, keeps only one write in flight and skips recordings without enough
+shared keys. A write failure stops the batch so you can investigate.
+
+```ts
+import { mkdir } from 'node:fs/promises'
+import { discoverRecordings, trimPair } from 'insvkit'
+
+const outputParent = './output'
+await mkdir(outputParent, { recursive: true })
+
+for (const item of await discoverRecordings('./input')) {
+  if (item.status !== 'paired') {
+    console.warn(item.status, item.code, item.message)
+    continue
+  }
+
+  const [firstKeyframeMs, lastKeyframeMs] = item.sharedKeysMs
+  if (lastKeyframeMs === undefined) {
+    console.warn('Too few keyframes', item.original.name.segment)
+    continue
+  }
+
+  const clip = await trimPair({
+    original: item.original.path,
+    preview: item.preview.path,
+    outputParent,
+    firstKeyframeMs,
+    lastKeyframeMs,
+  })
+  console.log(clip.directory, clip.totalBytes, clip.verification.status)
+}
+```
+
+Each call writes to a new directory. To skip previously edited pairs, check
+`item.original.name.suffix` after narrowing to `paired`. To make one selection across
+several segments, use [a recording trim](/insvkit/guides/segments/).

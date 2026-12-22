@@ -1,0 +1,39 @@
+---
+title: Motion across segments
+description: Find peak acceleration in the first second of each segment and place it on the recording timeline.
+---
+
+The motion reader uses file-local times. To compare readings across a take, add each
+segment's offset. This example reads one short window at a time and keeps only its
+largest acceleration magnitude, including gravity.
+
+```ts
+import { inspectRecording, readTelemetry } from 'insvkit'
+
+const take = await inspectRecording('./input/VID_20000101_000000_00_001.insv', {
+  segments: 'all',
+})
+
+for (const segment of take.segments) {
+  const { imu } = await readTelemetry(segment.pair.original.path, {
+    streams: ['imu'],
+    endMs: Math.min(1000, segment.durationMs),
+  })
+  if (!imu?.length) {
+    console.warn(segment.index, imu === null ? 'Unavailable' : 'Empty window')
+    continue
+  }
+  let peak = { timeMs: 0, magnitudeG: -1 }
+  for (const sample of imu) {
+    const { x, y, z } = sample.accelerationG
+    const magnitudeG = Math.hypot(x, y, z)
+    if (magnitudeG > peak.magnitudeG) {
+      peak = { timeMs: segment.offsetMs + sample.timeMs, magnitudeG }
+    }
+  }
+  console.log(segment.index, peak)
+}
+```
+
+Check `take.issues` before treating the result as a continuous series. Offsets
+preserve clock gaps and overlaps. See [telemetry units](/insvkit/api/metadata/#readtelemetry).
