@@ -1,5 +1,11 @@
 # insvkit
 
+## 0.9.1
+
+### Patch Changes
+
+- 94674d4: Link the package homepage and README to the [InsvKit documentation](https://allymurray.github.io/insvkit/), including the quick start, interactive keyframe example and API reference. Add CI checks for the library, documentation examples and published package.
+
 ## 0.9.0
 
 ### Minor Changes
