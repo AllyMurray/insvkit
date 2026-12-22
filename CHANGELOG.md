@@ -1,5 +1,11 @@
 # insvkit
 
+## 0.9.2
+
+### Patch Changes
+
+- 9756fce: Shorten the npm README to a runnable first trim, compatibility and privacy guidance, and links to the full documentation. The library code and TypeScript declarations are unchanged.
+
 ## 0.9.1
 
 ### Patch Changes
