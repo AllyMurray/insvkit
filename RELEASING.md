@@ -10,6 +10,19 @@ Use a patch for compatible fixes and a minor for features or API changes. Explai
 
 ## Documentation and dependency checks
 
+Build the library with `bun run build` before checking the examples. The Astro Starlight site has its own lockfile. From the repository root, run
+
+```sh
+(cd docs-site && bun install --frozen-lockfile)
+bun run docs:test
+bun run docs:build
+bun run docs:preview
+```
+
+Use `bun run docs:dev` for live editing. Open the printed URL under `/insvkit/`. Edit pages in `docs-site/src/content/docs/` and navigation in `docs-site/astro.config.mjs`. The production build includes the search index. Keep examples self-contained so CI can typecheck them against the compiled library.
+
+Run `bun run test:package` to build, install and test the tarball. This checks the installed JavaScript against budgets of 100 KiB raw and 28 KiB gzipped.
+
 Pull requests build the Starlight site, typecheck its examples and compare both lockfiles with the base commit for new or worsened advisories. The dependency graph workflow generates SPDX inventories for both projects and submits them only from main. Full audits run daily, on main and before releases and Pages deployments.
 
 Changes to `docs-site/` or the Pages workflow deploy after successful CI and release checks on main. Documentation alone needs no changeset. Preparing a release branch uses the triggering main commit for Pages. A staged version refreshes Pages after npm verification and GitHub release creation. Rerunning finalization uses current main for Pages to avoid rolling back later documentation. To rebuild the site independently, run [Deploy Docs](https://github.com/AllyMurray/insvkit/actions/workflows/deploy-docs.yml) on main.
